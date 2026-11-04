@@ -1427,12 +1427,16 @@ int main(int argc, char **argv)
 				failures++;
 				continue;
 			}
-			/* Printed, not yet compared: the comparison is the
-			 * next commit, and a number nobody has checked
-			 * against zipinfo is not evidence of anything. */
+			uint32_t got = crc32b(o.p, o.n);
+			if (got != v[k].crc) {
+				warn_("%s: CRC-32 is %08x, the central "
+				      "directory says %08x", v[k].name, got,
+				      v[k].crc);
+				failures++;
+				continue;
+			}
 			if (verbose)
-				printf("%s\t%08x\t%zu\n", v[k].name,
-				       crc32b(o.p, o.n), o.n);
+				printf("%s\t%08x\t%zu\n", v[k].name, got, o.n);
 		}
 		free(o.p);
 	}

@@ -206,6 +206,12 @@ are only ever invoked by `t/run.sh`.
 - [x] CRC-32 verification and `-T`
       done in 352747c; crc_agree compares the CRC zipc computes against the
       one zipinfo -v reports, which Info-ZIP wrote.
+      found: that was the only comparison. zipc itself computed the CRC,
+      printed it under -Tv and never checked it against the central
+      directory, with a comment in the source saying the comparison was the
+      next commit. The box was ticked anyway. t/oracle.py's craft_crc_bad
+      had been sitting unused since it was written; against it, unzip -t
+      exits 2 and zipfile's testzip names the member, and zipc -T exited 0.
 - [ ] the path resolver and its refusals
 - [ ] the zip bomb caps
 - [x] `-c` writing stored members

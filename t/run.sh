@@ -356,6 +356,21 @@ eq "DEFLATE: a stream cut short exits 1, not 0" "$?" 1
 assert "DEFLATE: ... and says it was truncated" grep -q truncated "$TMP/dcut.err"
 refute "DEFLATE: unzip -t rejects it too" unzip -t "$TMP/dcut.zip"
 
+# A member whose bytes are intact and whose declared CRC-32 is not.  -T
+# computed the CRC for several commits and printed it without ever comparing
+# it, so an archive both oracles call corrupt came out of -T at exit 0.  The
+# crc_agree checks above could not see it: they diff zipc's computed CRC
+# against zipinfo's declared one themselves, which is the comparison zipc was
+# not doing.
+python3 "$ORACLE" craft crc-bad "$TMP/cbad.zip" >/dev/null
+"$ZIPC" -Tf "$TMP/cbad.zip" >/dev/null 2>"$TMP/cbad.err"
+eq "CRC: a member whose CRC does not match its bytes exits 1" "$?" 1
+assert "CRC: ... and says both numbers" \
+	grep -q 'CRC-32 is .*central directory says' "$TMP/cbad.err"
+refute "CRC: unzip -t rejects it too" unzip -t "$TMP/cbad.zip"
+eq "CRC: zipfile names it as the bad member too" \
+	"$(python3 "$ORACLE" testzip "$TMP/cbad.zip")" "BAD good.txt"
+
 # --------------------------------------------------------------------- #
 # 6. writing: -c -0, stored members                                     #
 # --------------------------------------------------------------------- #
