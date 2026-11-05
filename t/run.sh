@@ -41,6 +41,22 @@ dfne() {
 	if [ -s "$2" ]; then assert "$1" diff -u "$2" "$3"
 	else no "$1 (the oracle's output is empty)"; fi
 }
+# tagged <cmd...>: the command's output, with a line naming its exit status
+# appended when that status is not 0.
+#
+# Every reader below is read through a pipe into sort or awk, and the shell
+# throws away the exit status of everything but the last stage of a pipeline.
+# So a program that prints the right answer and then dies compares equal to
+# one that printed it and succeeded, and so does an oracle that printed its
+# answer and then failed.  Putting the status into the text being compared is
+# the cheapest way to make the comparison see it.
+tagged() {
+	local o r
+	o=$("$@" 2>/dev/null); r=$?
+	[ -n "$o" ] && printf '%s\n' "$o"
+	[ "$r" -eq 0 ] || printf 'EXIT %d\n' "$r"
+	return 0
+}
 
 [ -x "$ZIPC" ] || { echo "no $ZIPC -- run make first"; exit 1; }
 
@@ -99,14 +115,14 @@ echo hi >"$TMP/s/a.txt"
 echo there >"$TMP/s/sub/b.txt"
 (cd "$TMP" && zip -q -r plain.zip s)
 
-nent() { "$ZIPC" -tf "$1" 2>/dev/null | wc -l; }
+nent() { tagged "$ZIPC" -tf "$1" | wc -l; }
 # Member names, sorted, from each reader.  Comparing names and not counts
 # matters: two readers that both fail print nothing, and nothing equals
 # nothing.  The count form of the comment test below passed with find_end
 # deleted, because the plain archive it was compared against went to zero
 # at the same time.
-zc_names() { "$ZIPC" -tf "$1" 2>/dev/null | LC_ALL=C sort; }
-uz_names() { unzip -Z1 "$1" 2>/dev/null | LC_ALL=C sort; }
+zc_names() { tagged "$ZIPC" -tf "$1" | LC_ALL=C sort; }
+uz_names() { tagged unzip -Z1 "$1" | LC_ALL=C sort; }
 
 assert "zip wrote something unzip likes" unzip -t "$TMP/plain.zip"
 eqne "EOCD: entry count matches unzip" "$(nent "$TMP/plain.zip")" \
@@ -198,9 +214,13 @@ eq "EOCD: a bare signature exits 2" "$?" 2
 # zipc -tvv, zipfile and zipinfo -v all print name/method/crc/csize/usize/
 # local-header-offset.  Diffing all three against each other is the point:
 # any two agreeing could be two readings of the same wrong idea.
-zi_info() { zipinfo -v "$1" | python3 "$ORACLE" parse-zipinfo; }
-zc_info() { "$ZIPC" -tvvf "$1" | LC_ALL=C sort; }
-py_info() { python3 "$ORACLE" info "$1" | LC_ALL=C sort; }
+# Two commands, so the status of the first is the one the pipeline loses.
+zi_info() {
+	zipinfo -v "$1" >"$TMP/zi.raw" 2>/dev/null || echo "EXIT zipinfo $?"
+	tagged python3 "$ORACLE" parse-zipinfo <"$TMP/zi.raw"
+}
+zc_info() { tagged "$ZIPC" -tvvf "$1" | LC_ALL=C sort; }
+py_info() { tagged python3 "$ORACLE" info "$1" | LC_ALL=C sort; }
 
 cd_agree() {
 	local tag=$1 z=$2
@@ -278,7 +298,7 @@ eq "local header: a wrong signature exits 2" "$?" 2
 # number zipc computes is checked against a number Info-ZIP put there.
 crc_agree() {
 	local tag=$1 z=$2
-	"$ZIPC" -Tvf "$z" | LC_ALL=C sort >"$TMP/crc.zc"
+	tagged "$ZIPC" -Tvf "$z" | LC_ALL=C sort >"$TMP/crc.zc"
 	# Directories, and only directories, are dropped: zipc does not
 	# decompress them.  Filtering on "size is zero" instead would also
 	# drop the empty-file member, which is exactly the case most likely
