@@ -601,6 +601,39 @@ eq "-t still exits 0" "$?" 0
 "$ZIPC" -Tf "$TMP/d9.zip" >/dev/null 2>&1
 eq "-T still exits 0" "$?" 0
 
+# --------------------------------------------------------------------- #
+# The suite, run again against a program that does nothing              #
+# --------------------------------------------------------------------- #
+# Every number this file prints is a claim about assertions it made itself,
+# which is no use at all if the assertions are not reading zipc.  So the
+# whole file runs a second time with a stand-in in zipc's place: a shell
+# script that prints nothing on either stream and exits 0.  That run has to
+# come out red.  If it does not, the checks above are passing for some
+# reason other than what zipc did, and this run's "0 failed" means nothing.
+#
+# derx broke its own harness twenty ways and ten of them left the suite
+# reporting a full pass; dbginfo found three in its reporting path alone.
+# This is the cheapest guard against the same thing here, because it tests
+# the whole file at once rather than one assertion at a time.
+if [ -z "${ZIPC_SELFTEST:-}" ]; then
+	printf '#!/bin/sh\nexit 0\n' >"$TMP/stub"
+	chmod +x "$TMP/stub"
+	if ZIPC_SELFTEST=1 "$0" "$TMP/stub" >"$TMP/self.log" 2>&1; then
+		# Not routed through no().  The thing most worth catching here
+		# is a broken counter, and a counter that does not count
+		# cannot report that it does not count: with fail=$((fail+1))
+		# deleted from no(), the stand-in run exits 0, this branch
+		# runs, and the summary below still says "0 failed".  Exiting
+		# straight out is the only report that does not depend on the
+		# machinery under suspicion.
+		echo "FAIL harness: a zipc that prints nothing and exits 0" \
+			"still passes this suite; nothing above is reading it"
+		exit 1
+	fi
+	ok "harness: a zipc that prints nothing and exits 0 fails it ($(
+		grep -c '^FAIL' "$TMP/self.log") of them)"
+fi
+
 echo
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
