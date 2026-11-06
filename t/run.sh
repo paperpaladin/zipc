@@ -602,6 +602,23 @@ eq "-t still exits 0" "$?" 0
 eq "-T still exits 0" "$?" 0
 
 # --------------------------------------------------------------------- #
+# How many assertions this run actually made                            #
+# --------------------------------------------------------------------- #
+# Against a literal, because a harness cannot otherwise tell a run that
+# checked everything from a run that checked a third of it and said nothing.
+# Three repositories here drew part of their corpus from the machine they
+# ran on and a clone of each ran thousands of checks fewer while still
+# printing 0 failed.  zipc does not: every fixture is built by this file or
+# forged by t/oracle.py, and a clone with no siblings makes the same number.
+# This is the check that would say so if that stopped being true, and the
+# one that notices a section deleted or skipped by an early return.
+#
+# The count is taken here rather than at the end so that the two assertions
+# about the harness itself, which the self-test run below does not make, do
+# not have to be counted differently in the two runs.
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 124
+
+# --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
 # --------------------------------------------------------------------- #
 # Every number this file prints is a claim about assertions it made itself,
