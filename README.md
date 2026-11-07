@@ -71,7 +71,7 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **126 passed, 0 failed.** `make test-asan` rebuilds the same
+`make test`: **133 passed, 0 failed.** `make test-asan` rebuilds the same
 suite under ASan and UBSan and must also be green.
 
 13 mutations were planted in the write side and all 13 turned the suite
@@ -153,6 +153,14 @@ back out and `diff -r` is clean. `zipfile` cannot: an unflagged name is
 decoded as cp437, so Python's idea of the name differs from what is in the
 file, and it extracts to a different filename. The suite asserts that
 divergence in both directions rather than avoiding the case.
+
+Neither `unzip -t` nor `zipfile.testzip()` compares a member's declared
+uncompressed size against what comes out of it. A member declaring 3 GB and
+inflating to sixteen bytes is accepted by both, with a correct CRC, so no
+oracle backs the declared-size caps: zipc refuses it on its own authority at
+1 GB per member and 2 GB over the archive, before anything is decompressed.
+The expansion ratio cap that `PLAN.md` also asks for is not written, so 64 MB
+of honest zeros is accepted.
 
 Info-ZIP's `unzip -t` does not compare the central directory's compressed
 size against the local file header's. An archive whose directory says

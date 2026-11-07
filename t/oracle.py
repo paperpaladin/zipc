@@ -360,10 +360,15 @@ def craft_eocd_in_comment_saturated(path):
 
 
 def craft_bomb_declared(path):
-    """A member declaring eight gigabytes of output from eleven bytes of
-    deflate.  Nothing is decompressed: the declared size alone must stop it."""
+    """A member declaring three gigabytes of output from sixteen bytes of
+    deflate.  Nothing is decompressed: the declared size alone must stop it.
+
+    Three and not eight: the size field is 32 bits, and this forge asked for
+    8 << 30 for as long as nothing called it, so every run of it died in
+    struct.pack_into rather than writing an archive.  Eight gigabytes needs
+    the Zip64 extra field, which is a different test."""
     _raw(path, [('bomb', b'x' * 16, 8)])
-    _patch_sizes(path, 'bomb', usize=8 << 30)
+    _patch_sizes(path, 'bomb', usize=3 << 30)
 
 
 def craft_bomb_ratio(path, mib=64):

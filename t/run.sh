@@ -392,6 +392,40 @@ eq "CRC: zipfile names it as the bad member too" \
 	"$(python3 "$ORACLE" testzip "$TMP/cbad.zip")" "BAD good.txt"
 
 # --------------------------------------------------------------------- #
+# 5a. the declared-size caps                                            #
+# --------------------------------------------------------------------- #
+# Invariant 3: a header that lies about how big a member is must be refused
+# before anything is decompressed.  Both archives below are sixteen bytes of
+# real deflate with a size field rewritten in the directory and the local
+# header, so there is nothing wrong with the data and nothing to find by
+# decompressing it.
+#
+# Neither oracle objects to either one, which is why these are asserted as
+# divergences and not skipped.  unzip -t exits 0 on a member declaring three
+# gigabytes and producing sixteen bytes, and zipfile's testzip returns None:
+# the declared uncompressed size is not checked against the output by either,
+# the same shape as unzip -t not comparing the two compressed sizes.
+python3 "$ORACLE" craft bomb-declared "$TMP/bd.zip" >/dev/null
+"$ZIPC" -Tf "$TMP/bd.zip" >/dev/null 2>"$TMP/bd.err"
+eq "caps: a member declaring 3 GiB exits 1" "$?" 1
+assert "caps: ... naming the per-member cap" \
+	grep -q 'over the 1073741824-byte per-member cap' "$TMP/bd.err"
+assert "caps: unzip -t accepts it (known divergence)" unzip -t "$TMP/bd.zip"
+eq "caps: zipfile testzip accepts it too (known divergence)" \
+	"$(python3 "$ORACLE" testzip "$TMP/bd.zip")" OK
+
+# Twenty members, each declaring 200 MiB.  No single one is over the
+# per-member cap, so only the running total can refuse this.
+python3 "$ORACLE" craft bomb-total "$TMP/bt.zip" >/dev/null
+"$ZIPC" -Tf "$TMP/bt.zip" >/dev/null 2>"$TMP/bt.err"
+eq "caps: twenty members under the per-member cap, over the total, exit 1" \
+	"$?" 1
+assert "caps: ... naming the whole-archive cap" \
+	grep -q 'over the 2147483648-byte cap' "$TMP/bt.err"
+assert "caps: unzip -t accepts that one too (known divergence)" \
+	unzip -t "$TMP/bt.zip"
+
+# --------------------------------------------------------------------- #
 # 6. writing: -c -0, stored members                                     #
 # --------------------------------------------------------------------- #
 # The point of this section is that the archive is graded by programs that
@@ -616,7 +650,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 124
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 131
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #

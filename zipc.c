@@ -754,6 +754,48 @@ static Ent *read_cd(const End *e)
 	return v;
 }
 
+/* Invariant 3 in PLAN.md, first half: a header that lies about how big a
+ * member is must not be able to make us allocate what it says before anything
+ * has been decompressed.  These are checked against the DECLARED sizes in the
+ * central directory, over the whole directory, with the archive still only on
+ * disk.  The output limit handed to the decompressor is the other half, and
+ * it catches the opposite case, a small declared size and a large stream.
+ *
+ * Only on -T (and later -x): -t decompresses nothing, and refusing to LIST a
+ * hostile archive helps nobody.
+ *
+ * The expansion ratio is the third cap PLAN.md asks for and is not here.  An
+ * honest member of 64 MiB of zeros is under both of these and the ratio is
+ * the only thing that could object to it.
+ *
+ * shortcut: the numbers are fixed, not a flag.  A tool that cannot be told
+ * to extract a 2 GiB member is a worse tool; the upgrade is -M/-L options
+ * with these as defaults. */
+#define MEMBER_CAP ((uint64_t)1 << 30)		/* 1 GiB in one member */
+#define TOTAL_CAP  ((uint64_t)2 << 30)		/* 2 GiB over the archive */
+
+static void check_caps(const End *e, const Ent *v)
+{
+	uint64_t total = 0;
+	for (uint64_t k = 0; k < e->nent; k++) {
+		if (v[k].usize > MEMBER_CAP) {
+			warn_("REFUSING %s: declares %llu bytes, over the "
+			      "%llu-byte per-member cap (zip bomb?)",
+			      v[k].name, (unsigned long long)v[k].usize,
+			      (unsigned long long)MEMBER_CAP);
+			exit(1);
+		}
+		total += v[k].usize;
+		if (total > TOTAL_CAP) {
+			warn_("REFUSING: the archive declares at least %llu "
+			      "bytes of members, over the %llu-byte cap "
+			      "(zip bomb?)", (unsigned long long)total,
+			      (unsigned long long)TOTAL_CAP);
+			exit(1);
+		}
+	}
+}
+
 /* MS-DOS date and time, as used by every ZIP since 1989.  Two-second
  * granularity, no time zone -- the fields are local time, which is why unzip
  * and zipc have to agree on localtime() and not on gmtime(). */
@@ -1414,6 +1456,7 @@ int main(int argc, char **argv)
 	if (mode == 't') {
 		list(&e, v, verbose);
 	} else if (mode == 'T') {
+		check_caps(&e, v);
 		Buf o = { 0 };
 		for (uint64_t k = 0; k < e.nent; k++) {
 			uint64_t off = member_data(&v[k]);

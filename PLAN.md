@@ -214,6 +214,21 @@ are only ever invoked by `t/run.sh`.
       exits 2 and zipfile's testzip names the member, and zipc -T exited 0.
 - [ ] the path resolver and its refusals
 - [ ] the zip bomb caps
+      partly done: the declared-size caps are in, 1 GiB per member and 2 GiB
+      over the archive, checked over the whole central directory before
+      anything is decompressed, on -T only. With the output limit already
+      handed to the decompressor that covers both directions of a lying
+      size field.
+      found: craft_bomb_declared asked for 8 << 30 in a 32-bit field, so it
+      had never produced an archive. Nothing called it.
+      found: neither oracle objects to either bomb. unzip -t exits 0 on a
+      member declaring 3 GiB and inflating to sixteen bytes, and zipfile's
+      testzip returns None, so the declared uncompressed size is checked
+      against the output by neither. Asserted as a divergence.
+      remaining: the expansion ratio cap. craft_bomb_ratio, 64 MiB of real
+      zeros, is honest, under both caps and accepted; the ratio is the only
+      thing that could refuse it. And the caps are fixed numbers rather than
+      options, which makes a 2 GiB member unextractable.
 - [x] `-c` writing stored members
       files: zipc.c (emit, add_path, finish, dos_from, utf8_name,
       unsafe_name, read_whole, top_name), t/run.sh section 6,
