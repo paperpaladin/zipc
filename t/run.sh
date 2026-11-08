@@ -392,7 +392,38 @@ eq "CRC: zipfile names it as the bad member too" \
 	"$(python3 "$ORACLE" testzip "$TMP/cbad.zip")" "BAD good.txt"
 
 # --------------------------------------------------------------------- #
-# 5a. the declared-size caps                                            #
+# 5a. data descriptors: the sizes come after the data                   #
+# --------------------------------------------------------------------- #
+# General-purpose bit 3 means the local header's crc and both sizes are
+# zero and the real ones follow the member.  zip 3.0 will not write that to
+# a file, so zipfile's non-seekable path is the forge; the archive is still
+# one an independent implementation produced and unzip reads.
+#
+# Everything zipc extracts comes from the central directory (invariant 1),
+# so reading these needs no new parsing.  What it needs is for the
+# local-against-central check in section 3 not to fire on three zeros that
+# are correct.  The unflagged variant below is what makes that branch
+# load-bearing rather than merely unexercised: identical archive, bit 3
+# cleared everywhere, and then the same three zeros are a disagreement.
+python3 "$ORACLE" craft datadesc "$TMP/dd.zip" >/dev/null
+eq "datadesc: all three members carry bit 3" \
+	"$(python3 "$ORACLE" flags "$TMP/dd.zip" | grep -c '0x0008')" 3
+assert "datadesc: unzip -t reads the archive zipfile wrote" \
+	unzip -tqq "$TMP/dd.zip"
+assert "datadesc: zipc -T reads it too" "$ZIPC" -Tf "$TMP/dd.zip"
+cd_agree "datadesc" "$TMP/dd.zip"
+crc_agree "datadesc" "$TMP/dd.zip"
+
+python3 "$ORACLE" craft datadesc-unflagged "$TMP/ddu.zip" >/dev/null
+"$ZIPC" -Tf "$TMP/ddu.zip" >/dev/null 2>"$TMP/ddu.err"
+eq "datadesc: with bit 3 cleared the same zeros are a disagreement" "$?" 1
+assert "datadesc: ... reported as zeros against the directory's numbers" \
+	grep -q 'local header says crc 00000000 csize 0 usize 0' "$TMP/ddu.err"
+assert "datadesc: unzip -t accepts the unflagged one (known divergence)" \
+	unzip -tqq "$TMP/ddu.zip"
+
+# --------------------------------------------------------------------- #
+# 5b. the declared-size caps                                            #
 # --------------------------------------------------------------------- #
 # Invariant 3: a header that lies about how big a member is must be refused
 # before anything is decompressed.  Both archives below are sixteen bytes of
@@ -650,7 +681,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 131
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 140
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #

@@ -11,6 +11,7 @@ and a size be written verbatim, which is exactly what makes it a forge.
 Everything is a subcommand so t/run.sh stays readable; run with no arguments
 for the list.  Standard library only.
 """
+import io
 import os
 import struct
 import sys
@@ -137,6 +138,13 @@ def cmd_parse_zipinfo():
             want_name = True
             continue
         s = line.strip()
+        # zipinfo puts a note before the name of any member that is not
+        # where it expected it, and every member after a data descriptor is
+        # 16 bytes further on than zipinfo counted.  Taking that sentence as
+        # the member's name is what the first version of this did, and
+        # nothing in the corpus had a data descriptor in it to say so.
+        if want_name and s.startswith('There are an extra '):
+            continue
         if want_name and s:
             cur['name'] = s
             want_name = False
@@ -300,6 +308,55 @@ def craft_symlink_dir(path):
 
 def craft_empty_name(path):
     _raw(path, [('', b'OWNED\n', 0)])
+
+
+class _Unseekable(io.RawIOBase):
+    """A write-only stream with no tell() and no seek(), which is what makes
+    zipfile fall back to a data descriptor: it cannot go back and fill in the
+    sizes it did not know when it wrote the local header."""
+
+    def __init__(self, f):
+        self.f = f
+
+    def writable(self):
+        return True
+
+    def write(self, b):
+        return self.f.write(b)
+
+
+def craft_datadesc(path):
+    """Members carrying their sizes AFTER the data, in a data descriptor,
+    with general-purpose bit 3 set and three zeros in the local header.
+
+    Info-ZIP's zip will not write one of these to a file, so zipfile's
+    non-seekable path is the only forge for it.  Stored, not deflated, so
+    that neither PK\x03\x04 nor PK\x01\x02 can turn up inside a member's
+    data where craft_datadesc_unflagged's scan would find it."""
+    with open(path, 'wb') as f:
+        with zipfile.ZipFile(_Unseekable(f), 'w', zipfile.ZIP_STORED) as z:
+            z.writestr('dd/a.txt', b'hello data descriptor\n')
+            z.writestr('dd/zeros.bin', b'0' * 5000)
+            z.writestr('dd/empty', b'')
+
+
+def craft_datadesc_unflagged(path):
+    """The same archive with bit 3 cleared everywhere.  The zero sizes in the
+    local headers are then not a promise that the real ones follow the data,
+    they are a flat disagreement with the central directory, and the reader
+    has to say so rather than believing either."""
+    craft_datadesc(path)
+    data = bytearray(open(path, 'rb').read())
+    seen = 0
+    for sig, off in ((b'PK\x03\x04', 6), (b'PK\x01\x02', 8)):
+        i = data.find(sig)
+        while i >= 0:
+            flags = struct.unpack_from('<H', data, i + off)[0]
+            struct.pack_into('<H', data, i + off, flags & ~0x0008)
+            seen += 1
+            i = data.find(sig, i + 1)
+    assert seen == 6, 'found %d headers, wanted 6' % seen
+    open(path, 'wb').write(bytes(data))
 
 
 def craft_eocd_in_comment(path):

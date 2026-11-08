@@ -265,6 +265,19 @@ are only ever invoked by `t/run.sh`.
       before subdirectories, in neither sorted nor readdir order).
 - [ ] `-c` deflating, with per-member fallback to stored
 - [ ] data descriptors, read and `-D` write
+      partly done: the read half is checked. zipfile's non-seekable path is
+      the forge, since zip 3.0 will not write a data descriptor to a file,
+      and zipc reads three stored members whose local headers carry three
+      zeros, agreeing with zipinfo -v and zipfile field for field.
+      found: nothing in the corpus had a data descriptor in it, and
+      cmd_parse_zipinfo took zipinfo's "There are an extra 16 bytes
+      preceding this file." note as the member's name. Every member after a
+      data descriptor is 16 bytes further on than zipinfo counted, so two of
+      the three rows were named after the note.
+      found: unzip -t accepts the same archive with bit 3 cleared, where the
+      three zeros in the local header are then a flat disagreement with the
+      directory. Same family as it not comparing the two compressed sizes.
+      remaining: -D on write, which is the half the item is really about.
 - [ ] Zip64: extra field, EOCD record, locator, and `-Z`
 - [ ] oracle: unzip and zipinfo, both directions
 - [ ] oracle: Python zipfile, both directions, testzip
