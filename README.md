@@ -76,8 +76,9 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **156 passed, 0 failed.** `make test-asan` rebuilds the same
-suite under ASan and UBSan and must also be green.
+`make test`: **156 passed, 0 failed**, and then `make overread`, which is
+below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
+also be green.
 
 13 mutations were planted in the write side and all 13 turned the suite
 red: a zeroed CRC, a directory member without its trailing slash, an EOCD
@@ -97,6 +98,25 @@ true because `slurp()` reallocs the buffer down to the archive length (see
 below). Moving it 3 bytes survives, and is equivalent: the record is 22
 bytes long, so a scan starting that far in still reads only inside the
 file.
+
+That realloc did not travel. `-T` decompresses every member into a second
+buffer, grown by `bneed()`, which rounds the capacity up to the next power
+of two from 64 KiB, so a 4000-byte member sat in 64 KiB of allocation and a
+read one byte past its data was tens of kilobytes inside a live block.
+`make overread` measures it rather than arguing about it: one source, three
+builds, one deflated archive, the same planted read of `o.p[o.n]`.
+
+- buffer rounded up to 64 KiB: no diagnostic, exit 0
+- buffer sized to the member: `heap-buffer-overflow ... READ of size 1`,
+  exit 86
+- no plant, buffer sized: tests the archive clean, exit 0
+
+The third build is why the second one means anything. Nothing in the suite
+could see the difference: `make test` printed 156 passed both ways, which
+is what the sanitizer being blind means. Nothing in zipc reads past `o.n`
+today, so this was a blind spot rather than a live bug; `-x` is the code
+that will read out of that buffer, and it can now be written under a
+sanitizer that can see the end of it.
 
 ## Where the oracles are wrong
 

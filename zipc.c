@@ -31,6 +31,10 @@
 static const char *prog = "zipc";
 static int failures;		/* something was refused or skipped: exit 1 */
 
+#ifdef ZIPC_PLANT_OVERREAD
+static volatile uint8_t plant_sink;
+#endif
+
 /* shortcut: die() exits without freeing, so LeakSanitizer flags it.  Only
  * out-of-memory, write-error and cap-exceeded paths reach it, none of which
  * has a useful recovery; wire the buffers to atexit if that ever matters. */
@@ -110,6 +114,39 @@ static void bneed(Buf *b, size_t extra)
 		die("out of memory");
 	b->p = q;
 	b->cap = c;
+}
+
+/* Hands the buffer back sized to the bytes in it.  bneed() rounds the
+ * capacity up to the next power of two from 64 KiB, so a member that
+ * decompresses to 200 bytes sits in 64 KiB of allocation and a read past
+ * o->n lands in memory the allocator owns, where ASan has nothing to report.
+ * slurp() has had this realloc since the EOCD commit and its comment says
+ * why; the inflate output buffer one function away still rounded up, and
+ * nothing in the collection notices that shape without being told.  `make
+ * overread` measures it: the same planted read of o.p[o.n] is invisible
+ * without this call and a heap-buffer-overflow with it.
+ *
+ * An empty member frees the buffer rather than keeping one byte, because one
+ * byte of slack is enough to hide exactly the one-past read this is for. */
+static void btrim(Buf *b)
+{
+#ifdef ZIPC_OUTPUT_LOOSE
+	/* The behaviour before the realloc above, so `make overread` has a
+	 * blind build to compare against.  No other build defines this. */
+	(void)b;
+#else
+	if (!b->n) {
+		free(b->p);
+		b->p = NULL;
+		b->cap = 0;
+		return;
+	}
+	uint8_t *q = realloc(b->p, b->n);
+	if (!q)
+		die("out of memory");
+	b->p = q;
+	b->cap = b->n;
+#endif
 }
 
 static void bput(Buf *b, unsigned v)
@@ -974,7 +1011,7 @@ static const char *member_bytes(const Ent *t, uint64_t data, Buf *o)
 			return "stored member has different compressed and "
 			    "uncompressed sizes";
 		bwrite(o, abuf + data, (size_t)t->csize);
-		return NULL;
+		break;
 	case 8: {
 		/* The DEFLATE stream is exactly csize bytes.  Handing
 		 * inflate_raw a window that stops at the member's own end is
@@ -992,11 +1029,17 @@ static const char *member_bytes(const Ent *t, uint64_t data, Buf *o)
 		if (b.i + (b.cnt / 8) < b.n)
 			return "trailing bytes after the end of the DEFLATE "
 			    "stream";
-		return NULL;
+		break;
 	}
 	default:
 		return "unsupported compression method";
 	}
+	/* Everything downstream of here reads o->n bytes out of o->p: the
+	 * CRC-32 check, -Tv's length, and -x's write when it exists.  The
+	 * buffer ends where the data does so that a read past o->n is a read
+	 * past the allocation. */
+	btrim(o);
+	return NULL;
 }
 
 /* ============================== writing ================================= */
@@ -1470,6 +1513,15 @@ int main(int argc, char **argv)
 				failures++;
 				continue;
 			}
+#ifdef ZIPC_PLANT_OVERREAD
+			/* A read one byte past the member's decompressed
+			 * bytes, in the place the real consumers read from.
+			 * volatile so -O1 cannot drop the load.  `make
+			 * overread` builds this with and without
+			 * ZIPC_OUTPUT_LOOSE and requires the sanitizer to
+			 * report the second and not the first. */
+			plant_sink = o.p[o.n];
+#endif
 			uint32_t got = crc32b(o.p, o.n);
 			if (got != v[k].crc) {
 				warn_("%s: CRC-32 is %08x, the central "

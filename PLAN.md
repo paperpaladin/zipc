@@ -134,6 +134,12 @@ are only ever invoked by `t/run.sh`.
    successful run) and blind (the archive buffer was rounded up to a power
    of two, so a read past the end of the file was inside the allocation).
    Both are fixed; see the EOCD item below for how that came out.
+   It was blind a second time in the same way, and fixing slurp() had not
+   fixed it: -T decompresses every member into a buffer bneed() rounds up
+   to a power of two from 64 KiB, so a read one byte past the member's data
+   was invisible as well. `make overread` is the witness, and it is part of
+   `make test`: the same planted read of o.p[o.n] exits 0 with the rounded
+   buffer and 86 with the buffer sized to the member.
 
 ## Non-goals
 
