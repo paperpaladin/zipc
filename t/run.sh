@@ -627,6 +627,59 @@ assert "write: zipc -T accepts its own archive (self-agreement only)" \
 	"$ZIPC" -Tf "$TMP/w.zip"
 
 # --------------------------------------------------------------------- #
+# 7. truncation: every prefix of a real archive                         #
+# --------------------------------------------------------------------- #
+# A ZIP keeps its index at the end, so every proper prefix of one is an
+# archive with no end-of-central-directory record, and the only correct
+# answer is exit 2.  Not exit 0 with an empty listing, not a signal, not a
+# hang: those three are the ways a parser that reads lengths out of the file
+# goes wrong, and a prefix is the cheapest way to produce all of them.
+#
+# Every byte offset, not a handful of structural boundaries, because the
+# interesting cuts are the ones in the middle of a length field and nobody
+# can pick those by hand.  One summary assertion for the sweep and the
+# offending offsets named in it, rather than one assertion per cut: the
+# count is asserted separately so a sweep that ran zero cuts cannot pass.
+#
+# timeout is the hang half.  Without it a parser that loops forever stops
+# the suite rather than failing it.
+(cd "$TMP" && rm -f tr.zip && zip -q -0 tr.zip s/a.txt s/sub/b.txt)
+# A cut that kills zipc or hangs it is named before a cut that merely
+# returned the wrong number, because a list with a cap and no order puts
+# twenty knock-on wrong answers in front of the one crash.  Status 124 is
+# timeout's; 128 and up is a signal.
+trn=$(wc -c <"$TMP/tr.zip")
+trsig=; trwrong=; truzbad=; trruns=0; trbadn=0; truzn=0
+for ((i = 0; i < trn; i++)); do
+	head -c "$i" "$TMP/tr.zip" >"$TMP/cut.zip"
+	for m in t T; do
+		timeout 10 "$ZIPC" "-${m}f" "$TMP/cut.zip" >/dev/null 2>&1
+		r=$?
+		trruns=$((trruns + 1))
+		[ "$r" -eq 2 ] && continue
+		trbadn=$((trbadn + 1))
+		if [ "$r" -ge 124 ]; then
+			[ ${#trsig} -lt 60 ] && trsig="$trsig -$m@$i=$r"
+		elif [ ${#trwrong} -lt 60 ]; then
+			trwrong="$trwrong -$m@$i=$r"
+		fi
+	done
+	timeout 10 unzip -tqq "$TMP/cut.zip" >/dev/null 2>&1
+	if [ "$?" -eq 0 ]; then
+		truzn=$((truzn + 1))
+		[ ${#truzbad} -lt 60 ] && truzbad="$truzbad @$i"
+	fi
+done
+trnote=; [ "$trbadn" -gt 0 ] && trnote=" [$trsig$trwrong ]"
+eq "truncation: all $trruns cuts exit 2, no signal and no hang$trnote" \
+	"$trbadn" 0
+eq "truncation: unzip -t refuses every prefix too${truzbad:+ [$truzbad]}" \
+	"$truzn" 0
+# A sweep over a 22-byte archive would pass without reaching a length field.
+assert "truncation: the sweep was over an archive worth cutting" \
+	test "$trruns" -ge 600
+
+# --------------------------------------------------------------------- #
 # The modes that are not written yet have to refuse, not pretend.
 #
 # -x used to be accepted, read the archive, match no branch, and return 0 --
@@ -681,7 +734,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 140
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 143
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #

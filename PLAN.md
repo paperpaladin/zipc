@@ -282,4 +282,18 @@ are only ever invoked by `t/run.sh`.
 - [ ] oracle: unzip and zipinfo, both directions
 - [ ] oracle: Python zipfile, both directions, testzip
 - [ ] the malicious-archive and truncation sweeps
+      partly done: the truncation sweep over every byte offset of a small
+      archive, 646 cuts of a 323-byte archive written by zip -0, each fed to
+      -t and -T under timeout. Every one exits 2, none on a signal, none
+      hanging, and unzip -t refuses all 323 prefixes as well. Watched red by
+      making a missing EOCD exit 0: 602 of the 646.
+      remaining: the same sweep at the structural boundaries of a large
+      archive, the -x leg of it (there is no -x yet), and the whole
+      malicious-archive sweep, whose forges are written and uncalled.
+      t/oracle.py has escape, escape-deep, absolute, abs-canary, backslash,
+      backslash-mixed, backslash-ok, drive, nul, dotdot-only, symlink,
+      symlink-dir and empty-name waiting for it. Measured now: zipc -T
+      refuses nul and empty-name with exit 2 and accepts the other ten,
+      which is defensible while nothing is written to disk and is exactly
+      what the resolver item has to change.
 - [ ] README

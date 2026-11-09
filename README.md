@@ -71,7 +71,7 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **142 passed, 0 failed.** `make test-asan` rebuilds the same
+`make test`: **145 passed, 0 failed.** `make test-asan` rebuilds the same
 suite under ASan and UBSan and must also be green.
 
 13 mutations were planted in the write side and all 13 turned the suite
@@ -189,9 +189,11 @@ otherwise.
 ## Still to come
 
 The deflater, extraction to disk, data descriptors and Zip64 on the write
-side, and two sweeps: a malicious-archive corpus, and a truncation sweep
-that cuts a real archive at every structural boundary and then at every
-byte offset of a small one, requiring exit 2 every time with no signal and
-no hang. `PLAN.md` tracks these as numbered items.
+side, and the malicious-archive corpus. The truncation sweep is half
+written: every byte offset of a 323-byte archive, 646 cuts, each fed to `-t`
+and `-T` and required to exit 2 with no signal and no hang, which they do,
+as does `unzip -t`. The structural boundaries of a large archive and the
+`-x` leg of it are not there, `-x` not existing yet. `PLAN.md` tracks the
+rest as numbered items.
 
 GPL-3.0-or-later.
