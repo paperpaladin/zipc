@@ -279,6 +279,15 @@ are only ever invoked by `t/run.sh`.
       directory. Same family as it not comparing the two compressed sizes.
       remaining: -D on write, which is the half the item is really about.
 - [ ] Zip64: extra field, EOCD record, locator, and `-Z`
+      partly done: the EOCD record and locator are checked on read, against
+      an archive of 65536 empty members. That is one more than the 32-bit
+      record can count, so zipfile has to write the Zip64 pair and no
+      forgery is involved. A reader that ignores the locator lists 65535
+      members and exits 0, which is what the count assertion is for; watched
+      red that way.
+      remaining: the 0x0001 extra field in a central directory entry, which
+      no archiver writes without 4 GB of data, so it needs a forge; the
+      Zip64 data descriptor's 8-byte sizes; and -Z on write.
 - [ ] oracle: unzip and zipinfo, both directions
 - [ ] oracle: Python zipfile, both directions, testzip
 - [ ] the malicious-archive and truncation sweeps

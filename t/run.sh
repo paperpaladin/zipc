@@ -457,6 +457,32 @@ assert "caps: unzip -t accepts that one too (known divergence)" \
 	unzip -t "$TMP/bt.zip"
 
 # --------------------------------------------------------------------- #
+# 5c. the Zip64 end-of-central-directory record                         #
+# --------------------------------------------------------------------- #
+# 65536 members, one more than the 32-bit EOCD can count.  zipfile has to
+# write the Zip64 record and its locator, and the 32-bit record beside them
+# says 0xFFFF.  So a reader that ignores the Zip64 record lists 65535
+# members, finds nothing wrong, and exits 0: the member it dropped is the
+# assertion, not an error message.
+#
+# This is the whole-archive half of Zip64.  The per-member half, a 0x0001
+# extra field in a central directory entry, is not reached by any archive an
+# archiver will write without 4 GB of data, and is not covered here.
+python3 "$ORACLE" craft zip64-eocd "$TMP/z64.zip" >/dev/null
+z64rec=$(printf 'PK\006\006'); z64loc=$(printf 'PK\006\007')
+assert "zip64: the archive carries a Zip64 EOCD record" \
+	grep -qa "$z64rec" "$TMP/z64.zip"
+assert "zip64: ... and its locator" grep -qa "$z64loc" "$TMP/z64.zip"
+eq "zip64: the 32-bit record says 65535 and zipc lists 65536" \
+	"$(tagged "$ZIPC" -tf "$TMP/z64.zip" | wc -l)" 65536
+"$ZIPC" -tf "$TMP/z64.zip" | LC_ALL=C sort >"$TMP/z64.zc"
+python3 "$ORACLE" names "$TMP/z64.zip" | LC_ALL=C sort >"$TMP/z64.py"
+unzip -Z1 "$TMP/z64.zip" | LC_ALL=C sort >"$TMP/z64.uz"
+dfne "zip64: every name matches zipfile's" "$TMP/z64.py" "$TMP/z64.zc"
+dfne "zip64: every name matches unzip's" "$TMP/z64.uz" "$TMP/z64.zc"
+assert "zip64: unzip -t accepts it" unzip -tqq "$TMP/z64.zip"
+
+# --------------------------------------------------------------------- #
 # 6. writing: -c -0, stored members                                     #
 # --------------------------------------------------------------------- #
 # The point of this section is that the archive is graded by programs that
@@ -757,7 +783,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 148
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 154
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #

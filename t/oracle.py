@@ -359,6 +359,21 @@ def craft_datadesc_unflagged(path):
     open(path, 'wb').write(bytes(data))
 
 
+def craft_zip64_eocd(path):
+    """65536 empty members, which is one more than the 32-bit
+    end-of-central-directory record can count.
+
+    Not a forgery: zipfile writes the Zip64 EOCD record and its locator here
+    because the format leaves it no choice, and the 32-bit record it writes
+    alongside says 0xFFFF entries.  A reader that ignores the Zip64 record
+    finds 65535 of them and reports no error at all.  Reaching the same code
+    path with a 4 GB archive would mean writing 4 GB.
+    """
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_STORED, allowZip64=True) as z:
+        for i in range(65536):
+            z.writestr('m/%05d' % i, b'')
+
+
 def craft_multidisk(path):
     """The EOCD's "number of this disk" set to 1.  No archiver will write a
     single-part archive saying that, and a split archive is the one thing

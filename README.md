@@ -27,7 +27,12 @@ implemented.
   in memory and checks its CRC, so reading is tested; nothing is written to
   disk yet. `-x` used to read the archive, extract nothing, and exit 0.
 - **Data descriptors on write** (`-D`) and **Zip64 on write** (`-Z`) exit 2.
-  Both are read unconditionally. Writing anything that would need Zip64 --
+  Both are read unconditionally. On the read side, data descriptors are
+  checked against an archive zipfile wrote through a non-seekable stream,
+  and the Zip64 EOCD record and locator against one of 65536 empty members,
+  which is one more than the 32-bit record can count. The Zip64 extra field
+  on a single member is not checked: no archiver writes one without 4 GB of
+  data behind it. Writing anything that would need Zip64 --
   a member or an archive over 4 GB, or more than 65534 members -- exits 3
   before a byte is written, rather than truncating a size field and
   producing an archive that decodes to the wrong length.
@@ -71,7 +76,7 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **150 passed, 0 failed.** `make test-asan` rebuilds the same
+`make test`: **156 passed, 0 failed.** `make test-asan` rebuilds the same
 suite under ASan and UBSan and must also be green.
 
 13 mutations were planted in the write side and all 13 turned the suite
