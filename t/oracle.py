@@ -359,6 +359,18 @@ def craft_datadesc_unflagged(path):
     open(path, 'wb').write(bytes(data))
 
 
+def craft_multidisk(path):
+    """The EOCD's "number of this disk" set to 1.  No archiver will write a
+    single-part archive saying that, and a split archive is the one thing
+    that cannot be forged by hand in one file."""
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('a.txt', b'hi\n')
+    b = bytearray(open(path, 'rb').read())
+    i = b.rfind(SIG_EOCD)
+    struct.pack_into('<H', b, i + 4, 1)
+    open(path, 'wb').write(bytes(b))
+
+
 def craft_eocd_in_comment(path):
     """A comment holding the EOCD signature, with a comment-length field of
     its own that is consistent with the end of the file, so only the "does

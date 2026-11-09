@@ -627,6 +627,29 @@ assert "write: zipc -T accepts its own archive (self-agreement only)" \
 	"$ZIPC" -Tf "$TMP/w.zip"
 
 # --------------------------------------------------------------------- #
+# 6a. two refusals the README claims, measured                          #
+# --------------------------------------------------------------------- #
+# A nonzero disk number.  Nothing writes a single-part archive that says it
+# is part of a set, so this is forged, and unzip refuses it too.
+python3 "$ORACLE" craft multidisk "$TMP/md.zip" >/dev/null
+"$ZIPC" -tf "$TMP/md.zip" >/dev/null 2>"$TMP/md.err"
+eq "multi-disk: a nonzero disk number exits 2" "$?" 2
+assert "multi-disk: ... and says which disk it was told it is on" \
+	grep -q 'multi-disk archives are not supported (disk 1 of 0)' "$TMP/md.err"
+refute "multi-disk: unzip refuses it too" unzip -t "$TMP/md.zip"
+
+# A symlink member, which is S_IFLNK in the top half of external_attr with
+# the target as the member's data.  The refusal the README is about belongs
+# to extraction and to -c, and -c does refuse one (section 6).  On the read
+# side there is nothing yet to refuse: -T writes nothing, so it checks the
+# target string's CRC like any other member's, and so does unzip -t.  Pinned
+# here so that the day -x exists this line has to change with it.
+python3 "$ORACLE" craft symlink "$TMP/sl.zip" >/dev/null
+eq "symlink: -T tests the target bytes like any other member" \
+	"$("$ZIPC" -Tvf "$TMP/sl.zip" | awk -F'\t' '{print $1" "$3}')" "link 11"
+assert "symlink: unzip -t does the same" unzip -tqq "$TMP/sl.zip"
+
+# --------------------------------------------------------------------- #
 # 7. truncation: every prefix of a real archive                         #
 # --------------------------------------------------------------------- #
 # A ZIP keeps its index at the end, so every proper prefix of one is an
@@ -734,7 +757,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 143
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 148
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #

@@ -71,7 +71,7 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **145 passed, 0 failed.** `make test-asan` rebuilds the same
+`make test`: **150 passed, 0 failed.** `make test-asan` rebuilds the same
 suite under ASan and UBSan and must also be green.
 
 13 mutations were planted in the write side and all 13 turned the suite
@@ -178,9 +178,17 @@ about an archive is worse than no answer:
   member (general-purpose bit 0) is refused, not extracted as garbage.
 - Methods other than 0 and 8. No bzip2, LZMA, XZ, Zstandard, Deflate64,
   Shrink/Reduce/Implode.
-- Multi-disk and split archives. A nonzero disk number is an error.
-- Symlink members. Refused outright, which removes a whole class of
-  extraction escape instead of trying to analyse it.
+- Symlink members, on the write side. `-c` refuses one with a `REFUSING`
+  line and exit 1, and the member does not appear in the archive. On the
+  read side there is no such refusal and this used to say there was: `-T`
+  checks a symlink member's target string against its CRC like any other
+  member, which is what `unzip -t` does too. Nothing is written to disk
+  yet, so there is nothing for a refusal to prevent; the point of refusing
+  one outright is to remove a class of extraction escape, and that belongs
+  with `-x`.
+- Multi-disk and split archives. A nonzero disk number in the EOCD is exit
+  2, naming the disk it was told it is on. `unzip` refuses the same forged
+  archive.
 
 The whole archive is read into memory. That format puts its index at the end,
 so streaming would be a pretence; `PLAN.md` says so instead of implying
