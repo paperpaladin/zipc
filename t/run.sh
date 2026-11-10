@@ -456,6 +456,41 @@ assert "caps: ... naming the whole-archive cap" \
 assert "caps: unzip -t accepts that one too (known divergence)" \
 	unzip -t "$TMP/bt.zip"
 
+# The expansion ratio, which is the cap the other two cannot stand in for:
+# 64 MiB of real zeros, declared honestly, under the per-member cap and under
+# the whole-archive cap, and it inflates to 64 MiB of zeros if you let it.
+#
+# The ratio only applies above a size floor, and that is not a loophole, it
+# is what makes the rule honest.  Measured on these fixtures: this member
+# deflates 1029:1 at level 6 but 229:1 at level 1, while d/squishy.txt, which
+# is real text, goes 376:1.  A bare ratio cap set below the bomb's worst case
+# refuses honest files, so the floor does the separating and the ratio only
+# judges members big enough for the expansion to matter.
+python3 "$ORACLE" craft bomb-ratio "$TMP/br.zip" >/dev/null
+"$ZIPC" -Tf "$TMP/br.zip" >/dev/null 2>"$TMP/br.err"
+eq "caps: 64 MiB of honest zeros exits 1 on the expansion ratio" "$?" 1
+assert "caps: ... naming the ratio and the floor it applies above" \
+	grep -q 'over the 50:1 cap for a member above 8388608 bytes' "$TMP/br.err"
+assert "caps: unzip -t inflates all 64 MiB of it without objecting (known divergence)" \
+	unzip -tqq "$TMP/br.zip"
+eq "caps: zipfile testzip does too (known divergence)" \
+	"$(python3 "$ORACLE" testzip "$TMP/br.zip")" OK
+
+# The same member below the floor, which must be accepted.  Without this the
+# rule could be "refuse anything that compresses well" and the suite would
+# agree with it, while -T refused the corpus.
+python3 "$ORACLE" craft bomb-ratio "$TMP/br4.zip" 4 >/dev/null
+"$ZIPC" -Tvf "$TMP/br4.zip" >"$TMP/br4.out" 2>"$TMP/br4.err"
+eq "caps: 4 MiB of the same zeros is under the floor and accepted" "$?" 0
+eq "caps: ... and all 4 MiB of it came out" \
+	"$(awk -F'\t' '$1=="zeros"{print $3}' "$TMP/br4.out")" 4194304
+# And an honest member whose ratio is higher than the 64 MiB bomb's at
+# level 1, decompressed by -T in section 5 above: the cap must not have
+# touched it.
+eq "caps: a real 376:1 member is not refused for its ratio" \
+	"$("$ZIPC" -Tvf "$TMP/d9.zip" | awk -F'\t' '$1=="d/squishy.txt"{print $3}')" \
+	162000
+
 # --------------------------------------------------------------------- #
 # 5c. the Zip64 end-of-central-directory record                         #
 # --------------------------------------------------------------------- #
@@ -783,7 +818,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 154
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 161
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #

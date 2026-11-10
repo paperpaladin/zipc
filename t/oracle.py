@@ -458,7 +458,13 @@ def craft_bomb_declared(path):
 def craft_bomb_ratio(path, mib=64):
     """A real, honest, highly compressible member: mib MiB of zeros.  The
     declared size is true and under the per-member cap, so only the expansion
-    ratio can refuse it."""
+    ratio can refuse it.
+
+    mib is a parameter because the ratio cap only applies above a size floor,
+    and a cap with a floor needs an archive on each side of it: 64 MiB of
+    zeros deflates about 1029:1 and is refused, 4 MiB of zeros deflates by
+    about as much and is accepted.  Without the second one the rule could be
+    "refuse any high ratio", which would refuse honest text as well."""
     _raw(path, [('zeros', b'\0' * (mib << 20), 8)])
 
 
@@ -614,11 +620,14 @@ def craft_method99(path):
     open(path, 'wb').write(bytes(data))
 
 
-def cmd_craft(which, path):
+def cmd_craft(which, path, *rest):
     fn = globals().get('craft_' + which.replace('-', '_'))
     if not fn:
         sys.exit('no such archive: ' + which)
-    fn(path)
+    # Trailing arguments go to the forge, as ints where they look like ints:
+    # bomb-ratio takes a size in MiB, and the suite needs one archive above
+    # the expansion-ratio cap's size floor and one below it.
+    fn(path, *[int(a) if a.isdigit() else a for a in rest])
     out('OK')
 
 

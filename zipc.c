@@ -801,15 +801,29 @@ static Ent *read_cd(const End *e)
  * Only on -T (and later -x): -t decompresses nothing, and refusing to LIST a
  * hostile archive helps nobody.
  *
- * The expansion ratio is the third cap PLAN.md asks for and is not here.  An
- * honest member of 64 MiB of zeros is under both of these and the ratio is
- * the only thing that could object to it.
+ * The third cap is the expansion ratio, and it needs the size floor beside
+ * it to be worth anything.  Measured over this suite's own fixtures: 64 MiB
+ * of zeros deflates 1029:1 at level 6 but only 229:1 at level 1, while an
+ * honest 162 KB of repeating text goes 376:1 and the corpus's honest 1 MB
+ * one goes 287:1.  So the ratio alone cannot separate a bomb from real data
+ * -- the bomb's worst case is below two honest files' -- and what does
+ * separate them is that a bomb is big as well as compressible.  Below the
+ * floor the ratio is not applied at all.
+ *
+ * Both numbers come from the central directory, which the attacker wrote.
+ * Declaring a csize larger than the stream to dilute the ratio costs real
+ * archive bytes and then fails as trailing bytes after the end of the
+ * DEFLATE stream, which is the point of a ratio cap: it makes the lie
+ * expensive rather than impossible.
  *
  * shortcut: the numbers are fixed, not a flag.  A tool that cannot be told
- * to extract a 2 GiB member is a worse tool; the upgrade is -M/-L options
- * with these as defaults. */
+ * to extract a 2 GiB member is a worse tool, and an honest 10 MB file that
+ * compresses 100:1 is refused here on no authority but ours; the upgrade is
+ * -M/-L/-R options with these as defaults. */
 #define MEMBER_CAP ((uint64_t)1 << 30)		/* 1 GiB in one member */
 #define TOTAL_CAP  ((uint64_t)2 << 30)		/* 2 GiB over the archive */
+#define RATIO_FLOOR ((uint64_t)8 << 20)		/* below this, no ratio check */
+#define RATIO_CAP   50				/* usize:csize, over the floor */
 
 static void check_caps(const End *e, const Ent *v)
 {
@@ -828,6 +842,25 @@ static void check_caps(const End *e, const Ent *v)
 			      "bytes of members, over the %llu-byte cap "
 			      "(zip bomb?)", (unsigned long long)total,
 			      (unsigned long long)TOTAL_CAP);
+			exit(1);
+		}
+	}
+	/* The ratio is a second pass so that an archive which is over a
+	 * declared-size cap is reported against that cap.  Twenty members
+	 * declaring 200 MiB out of sixteen bytes each are over the whole-
+	 * archive cap AND over the ratio, and the first is the more
+	 * informative refusal: it is about what the archive claims, which was
+	 * read before anything was decompressed. */
+	for (uint64_t k = 0; k < e->nent; k++) {
+		uint64_t cs = v[k].csize ? v[k].csize : 1;
+		if (v[k].usize > RATIO_FLOOR && v[k].usize / cs > RATIO_CAP) {
+			warn_("REFUSING %s: %llu bytes out of %llu expands "
+			      "%llu:1, over the %d:1 cap for a member above "
+			      "%llu bytes (zip bomb?)", v[k].name,
+			      (unsigned long long)v[k].usize,
+			      (unsigned long long)v[k].csize,
+			      (unsigned long long)(v[k].usize / cs),
+			      RATIO_CAP, (unsigned long long)RATIO_FLOOR);
 			exit(1);
 		}
 	}

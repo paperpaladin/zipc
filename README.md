@@ -76,7 +76,7 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **156 passed, 0 failed**, and then `make overread`, which is
+`make test`: **163 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
@@ -112,7 +112,7 @@ builds, one deflated archive, the same planted read of `o.p[o.n]`.
 - no plant, buffer sized: tests the archive clean, exit 0
 
 The third build is why the second one means anything. Nothing in the suite
-could see the difference: `make test` printed 156 passed both ways, which
+could see the difference: `make test` printed the same count both ways, which
 is what the sanitizer being blind means. Nothing in zipc reads past `o.n`
 today, so this was a blind spot rather than a live bug; `-x` is the code
 that will read out of that buffer, and it can now be written under a
@@ -184,8 +184,23 @@ uncompressed size against what comes out of it. A member declaring 3 GB and
 inflating to sixteen bytes is accepted by both, with a correct CRC, so no
 oracle backs the declared-size caps: zipc refuses it on its own authority at
 1 GB per member and 2 GB over the archive, before anything is decompressed.
-The expansion ratio cap that `PLAN.md` also asks for is not written, so 64 MB
-of honest zeros is accepted.
+
+No oracle backs the expansion-ratio cap either. `unzip -t` inflates all 64
+MiB of a member that is nothing but zeros and says it is fine, and so does
+`zipfile.testzip()`. zipc refuses it at 50:1, but only for a member
+declaring more than 8 MiB, and the floor is the part that makes the rule
+honest rather than a loophole in it. Measured on this suite's own fixtures,
+the 64 MiB of zeros deflates 1029:1 at level 6 but only 229:1 at level 1,
+while `d/squishy.txt` is real text and goes 376:1 and the write corpus's
+megabyte of repeating text goes 287:1.
+
+The bomb's worst case is below two honest files', so no single ratio
+separates them and only the size floor does. With the floor set to 0, ten
+assertions go red, six of them over archives `zip` and `zipfile` wrote. The
+suite also keeps 4 MiB of the same zeros as a member that must be accepted,
+so the rule cannot drift into "refuse anything that compresses well". What
+the cap costs: an honest 10 MB file that compresses better than 50:1 is
+refused, and the numbers are fixed rather than options.
 
 Info-ZIP's `unzip -t` does not compare the central directory's compressed
 size against the local file header's. An archive whose directory says
