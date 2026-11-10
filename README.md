@@ -76,7 +76,7 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **163 passed, 0 failed**, and then `make overread`, which is
+`make test`: **168 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 

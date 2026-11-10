@@ -582,9 +582,18 @@ dfne "write: every name, CRC and size matches Info-ZIP's own zip -0" \
 # another machine cannot be compared with anything.  Info-ZIP is no oracle
 # for this -- zip -r writes files before subdirectories, in neither sorted
 # nor readdir order -- so this is our contract, read back by zipfile.
+#
+# Through dfne, because the two sides of this diff come out of the same
+# file: with no archive to read, zipfile printed nothing, sort printed
+# nothing, and `diff` of two empty files is clean.  This assertion passed
+# against a zipc that writes no archive at all.  tarx found the same shape
+# over two empty directories, where seven of its byte-identical interop
+# claims passed against an emptied fixture, and httpd found it over two
+# empty files.
 python3 "$ORACLE" names "$TMP/w.zip" >"$TMP/w.order"
-assert "write: members are in sorted order, not readdir order" \
-	diff -u <(LC_ALL=C sort "$TMP/w.order") "$TMP/w.order"
+LC_ALL=C sort "$TMP/w.order" >"$TMP/w.sorted"
+dfne "write: members are in sorted order, not readdir order" \
+	"$TMP/w.sorted" "$TMP/w.order"
 
 # The empty file has to survive: it is the member a writer most easily
 # drops, and a suite that only counts members would not see it.
@@ -616,8 +625,10 @@ printf 'latin-1, not utf-8\n' >"$TMP/wl/$(printf 'l\344tin1.txt')"
 (cd "$TMP" && "$ZIPC" -c0 -f l.zip wl) 2>/dev/null
 eq "latin1: zipc writes the name as bytes" \
 	"$(python3 "$ORACLE" rawnames "$TMP/l.zip" | grep -cF 'l\xe4tin1.txt')" 1
-eq "latin1: ... with bit 11 clear" \
-	"$(python3 "$ORACLE" flags "$TMP/l.zip" | awk -F'\t' '$2!="0x0000"' | wc -l)" 0
+# Counted the positive way round.  "no member has bit 11 set" is also true
+# of an archive with no members, and of a file that is not there at all.
+eq "latin1: ... with bit 11 clear, on both members" \
+	"$(python3 "$ORACLE" flags "$TMP/l.zip" | awk -F'\t' '$2=="0x0000"' | wc -l)" 2
 assert "latin1: unzip -t accepts it" unzip -tqq "$TMP/l.zip"
 # zipfile opening it at all is the assertion that bit 11 was not set on a
 # name that is not UTF-8: with the flag on, zipfile raises decoding the
@@ -628,6 +639,12 @@ mkdir -p "$TMP/lx"
 unzip -qq -o -d "$TMP/lx" "$TMP/l.zip"
 assert "latin1: unzip extracts the name byte for byte" diff -r "$TMP/wl" "$TMP/lx/wl"
 python3 "$ORACLE" extract "$TMP/l.zip" "$TMP/lp" >/dev/null
+# The count first, because the refute below passes when the two trees are
+# both absent: `diff -r` on a directory that is not there fails, and a
+# refute reads that as the divergence it is looking for.  So this assertion
+# is the one that has to go red if zipfile extracted nothing.
+eq "latin1: zipfile extracted the member under its own idea of the name" \
+	"$(find "$TMP/lp" -type f | wc -l)" 1
 refute "latin1: zipfile decodes it as cp437 instead, so its tree differs" \
 	diff -r "$TMP/wl" "$TMP/lp/wl"
 
@@ -673,7 +690,13 @@ for case in "abs:/etc/hostname:an absolute path" \
 done
 rm -f "$TMP/wt/w/link"
 # A refused member must not be in the archive either: the refusal is not
-# just a message printed beside the file being added anyway.
+# just a message printed beside the file being added anyway.  Every member
+# was refused, so what is written is a 22-byte end-of-central-directory
+# record and nothing else, and zipfile opening it is what separates that
+# from no archive at all -- "no members" is also what an absent file and an
+# unparseable one report.
+eq "write: what -c0 wrote with every member refused is still an archive" \
+	"$(python3 "$ORACLE" testzip "$TMP/ref.link.zip" 2>/dev/null)" OK
 eq "write: the refused symlink is not in the archive" \
 	"$(python3 "$ORACLE" names "$TMP/ref.link.zip" | wc -l)" 0
 
@@ -790,9 +813,14 @@ eq "-0 on a read mode is an error, not a no-op" "$?" 2
 
 # A flag the parser does not handle must be refused, and the usage text must
 # not be advertising it. -C, -D and -Z were all listed as if they worked.
+# The usage line has to be there before "it does not mention -C" means
+# anything: grep finds nothing in an empty file either, so the refute below
+# passed against a program that printed no usage at all.
 for m in C D Z; do
 	"$ZIPC" "-$m" -tf "$TMP/d9.zip" >/dev/null 2>"$TMP/uf.err"
 	eq "-$m is refused rather than ignored" "$?" 2
+	assert "-$m prints a usage line, which does offer -t" \
+		sh -c "sed -n '1p' '$TMP/uf.err' | grep -q -- '-t'"
 	refute "usage does not offer -$m as working" \
 		sh -c "sed -n '1p' '$TMP/uf.err' | grep -q -- '-$m'"
 done
@@ -818,7 +846,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 161
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 166
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
