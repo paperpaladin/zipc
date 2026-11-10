@@ -879,8 +879,32 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	fi
 	ok "harness: a zipc that prints nothing and exits 0 fails it ($(
 		grep -c '^FAIL' "$TMP/self.log") of them)"
+	# The other half of that run, which used to be thrown away: what
+	# PASSED against the stand-in.  Those assertions did not read zipc,
+	# so they are the floor on what this file can prove about it, and the
+	# headline count is the sum of two different claims.  sqlr counted 52
+	# of its 194 "agreements with SQLite" the same way: they were
+	# preconditions on the oracle, and nothing invoked the program under
+	# test.
+	#
+	# Against a literal for the same reason the assertion count is: a
+	# number that is only ever compared against itself cannot report a
+	# change.  It goes UP when an assertion stops reading zipc, which is
+	# the thing worth being told about, and the five that went from here
+	# to the fail list in the previous commit are what it would have said
+	# if it had existed then.
+	selfpass=$(grep -c '^ok' "$TMP/self.log")
+	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
+	eq "harness: the stand-in run passes 52 of these, and no more" \
+		"$selfpass" 52
 fi
 
 echo
 echo "$pass passed, $fail failed"
+# Both numbers, in the output, because the first one is not all about zipc.
+# The denominator is the stand-in run's own total, not this run's: the two
+# assertions about the stand-in cannot be made inside it.
+[ -n "${selfpass:-}" ] && echo "$selfpass of those $selftotal pass against a" \
+	"zipc that does nothing: oracle preconditions, known divergences, and" \
+	"refusals a program that writes nothing also satisfies"
 [ "$fail" -eq 0 ]

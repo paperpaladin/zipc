@@ -76,9 +76,29 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **168 passed, 0 failed**, and then `make overread`, which is
+`make test`: **169 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
+
+That count is the sum of two different claims, so the suite prints the
+second one beside it. The whole file runs again with a stand-in in zipc's
+place, a shell script that prints nothing and exits 0, and **52 of the 167
+assertions pass against it**. Those 52 are not reading zipc:
+
+- 34 are facts about the oracles alone. `unzip -t` accepting an archive
+  `zip` wrote, `zipfile` refusing the commented archive, the forge having
+  built the tree it was asked for. Several are the known divergences below,
+  which are assertions that an oracle gets something wrong.
+- 13 pass because doing nothing is indistinguishable from the right answer:
+  `-c` without `-0` writing no archive, the usage text not offering `-C`,
+  `-t` exiting 0. Each is paired with an assertion that does read zipc, and
+  that is the one which goes red.
+- 5 are the harness checking itself, including the assertion count.
+
+The number is pinned to a literal and goes up when an assertion stops
+reading zipc, which is the thing worth being told about. `sqlr` counted 52
+of its 194 "agreements with SQLite" without ever invoking the program under
+test; they were preconditions on the oracle, and nothing said so.
 
 13 mutations were planted in the write side and all 13 turned the suite
 red: a zeroed CRC, a directory member without its trailing slash, an EOCD
