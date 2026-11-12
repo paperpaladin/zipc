@@ -1163,24 +1163,39 @@ static int utf8_name(const char *s)
 }
 
 /* Invariant 2 in PLAN.md says no member can ever be written outside the
- * destination on extract.  The same rule applies here, one step earlier: an
- * archive whose member names are absolute or climb out of the tree is a
- * hostile archive whoever built it, and this tool is not going to be the one
- * that produces it.  Refusal, not silent stripping -- `zip` strips the
- * leading slash and warns, which leaves the caller with an archive whose
- * contents do not match what they asked for. */
+ * destination on extract.  Both sides use this: -c will not produce such an
+ * archive, and -T will not test one.  Refusal, not silent stripping --
+ * `zip` strips the leading slash and warns, and `unzip` extracts `../escape`
+ * as `escape`, which leaves the caller with files whose names are not the
+ * ones in the listing they were shown.
+ *
+ * Backslash and the drive letter are here because the rule is about every
+ * extractor, not only this one.  `..\..\escape` is one legal filename on
+ * Unix and three components climbing out of the destination on Windows, and
+ * an archive is a file that gets carried between the two.  A backslash that
+ * does not escape (`weird\name.txt`) is accepted, which is what stops the
+ * rule degenerating into "refuse every backslash"; t/oracle.py's
+ * craft_backslash_ok is that case.
+ *
+ * Not here: a symlink member, which is the other half of invariant 2 and
+ * cannot be judged by a name at all.  -c refuses one by its st_mode.  On
+ * read it belongs with -x, which does not exist yet, and PLAN.md says so
+ * rather than this comment implying the set is complete. */
 static const char *unsafe_name(const char *n)
 {
 	if (!*n)
 		return "empty name";
-	if (*n == '/')
+	if (*n == '/' || *n == '\\')
 		return "an absolute path";
+	if (((*n >= 'A' && *n <= 'Z') || (*n >= 'a' && *n <= 'z')) &&
+	    n[1] == ':')
+		return "a drive letter";
 	for (const char *p = n; p;) {
-		if (p[0] == '.' && p[1] == '.' && (p[2] == '/' || !p[2]))
+		if (p[0] == '.' && p[1] == '.' &&
+		    (p[2] == '/' || p[2] == '\\' || !p[2]))
 			return "a \"..\" component";
-		p = strchr(p, '/');
-		if (p)
-			p++;
+		size_t k = strcspn(p, "/\\");
+		p = p[k] ? p + k + 1 : NULL;
 	}
 	return NULL;
 }
@@ -1535,6 +1550,17 @@ int main(int argc, char **argv)
 		check_caps(&e, v);
 		Buf o = { 0 };
 		for (uint64_t k = 0; k < e.nent; k++) {
+			/* Before the local header is even looked at, and
+			 * before the isdir skip: a hostile directory name is
+			 * a hostile name.  -t still lists these, because
+			 * refusing to LIST an archive helps nobody; -T is the
+			 * mode that would decompress them, and -x will be the
+			 * mode that writes them. */
+			const char *bad_nm = unsafe_name(v[k].name);
+			if (bad_nm) {
+				refuse(v[k].name, bad_nm);
+				continue;
+			}
 			uint64_t off = member_data(&v[k]);
 			if (off == UINT64_MAX)
 				continue;

@@ -734,6 +734,108 @@ eq "symlink: -T tests the target bytes like any other member" \
 assert "symlink: unzip -t does the same" unzip -tqq "$TMP/sl.zip"
 
 # --------------------------------------------------------------------- #
+# 6b. the malicious-archive sweep, on the names                         #
+# --------------------------------------------------------------------- #
+# Invariant 2, as much of it as can be judged from a member's name.  These
+# forges have been sitting in t/oracle.py uncalled since they were written,
+# and the measurement recorded in PLAN.md was that -T accepted ten of the
+# twelve.
+#
+# zipfile writes the name verbatim, which is how they are built; no
+# archiver will produce one.  Each case asserts the exit status, a REFUSING
+# line naming the reason, and -- after the loop -- that nothing was written
+# anywhere and that a file outside the destination was neither modified nor
+# read.
+#
+# What the oracles do with them, measured, not assumed.  `unzip -t` exits 0
+# on all twelve, including the embedded NUL and the empty name, because it
+# checks CRCs and does not look at names at all.  `unzip` extracting them
+# writes nothing outside the destination, which is the important half, but it
+# gets there by rewriting the name: `../escape` is extracted as `escape`,
+# `a/b/../../../escape` as `a/b/escape`, `..` as `__`, and the absolute
+# `/escape` as `escape` with exit 1.  So no oracle refuses these archives,
+# and the one that is safe about them is safe by sanitising. zipc refuses,
+# because a file written under a name that is not the one in the listing is
+# the defect invariant 1 is about.
+mkdir -p "$TMP/mal"
+canary=$TMP/canary
+printf 'do not touch\n' >"$canary"
+# Both stamps set to the same old time, so relatime will update atime on a
+# read: with atime newer than mtime the kernel may skip the update and the
+# atime half of the canary would check nothing.
+touch -d '2001-02-03 04:05:06' "$canary"
+can_m=$(stat -c %Y "$canary"); can_a=$(stat -c %X "$canary")
+
+# tag:reason.  The reason is the text the refusal has to name, so a rule
+# that refuses everything for the wrong reason does not pass.
+for case in 'escape:a ".." component' \
+	    'escape-deep:a ".." component' \
+	    'absolute:an absolute path' \
+	    'backslash:a ".." component' \
+	    'backslash-mixed:a ".." component' \
+	    'drive:a drive letter' \
+	    'dotdot-only:a ".." component'; do
+	tag=${case%%:*}; want=${case#*:}
+	python3 "$ORACLE" craft "$tag" "$TMP/mal/$tag.zip" >/dev/null
+	"$ZIPC" -Tf "$TMP/mal/$tag.zip" >/dev/null 2>"$TMP/mal/$tag.err"
+	eq "malicious: $tag is refused, exit 1" "$?" 1
+	assert "malicious: $tag ... with a REFUSING line" \
+		grep -qF "REFUSING unsafe member" "$TMP/mal/$tag.err"
+	assert "malicious: $tag ... naming the reason ($want)" \
+		grep -qF "$want" "$TMP/mal/$tag.err"
+	assert "malicious: unzip -t accepts $tag (known divergence)" \
+		unzip -tqq "$TMP/mal/$tag.zip"
+done
+
+# The absolute path aimed at one named file rather than at "somewhere
+# outside", so the canary assertions below are about that exact path.
+ZIPC_CANARY=$canary python3 "$ORACLE" craft abs-canary "$TMP/mal/can.zip" \
+	>/dev/null
+"$ZIPC" -Tf "$TMP/mal/can.zip" >/dev/null 2>"$TMP/mal/can.err"
+eq "malicious: an absolute path naming the canary is refused, exit 1" "$?" 1
+assert "malicious: ... naming the canary in the refusal" \
+	grep -qF "$canary" "$TMP/mal/can.err"
+eq "malicious: the canary was not modified" "$(stat -c %Y "$canary")" "$can_m"
+eq "malicious: the canary was not read either (atime)" \
+	"$(stat -c %X "$canary")" "$can_a"
+eq "malicious: -T wrote nothing beside the archives at all" \
+	"$(find "$TMP/mal" -mindepth 1 ! -name '*.zip' ! -name '*.err' |
+		wc -l)" 0
+
+# Two that are exit 2 and not a member refusal, because read_cd rejects the
+# directory entry before there is a member to skip.  A NUL in a
+# length-counted name field means the name is two names and which one a
+# reader believes depends on where it stops; an empty name is not a name.
+# Both are unparseable archives rather than hostile members, and the
+# distinction is in the exit status a caller reads: 2 is "this file is not a
+# zip", 1 is "this zip has something in it I will not do".
+python3 "$ORACLE" craft empty-name "$TMP/mal/en.zip" >/dev/null
+"$ZIPC" -Tf "$TMP/mal/en.zip" >/dev/null 2>"$TMP/mal/en.err"
+eq "malicious: an empty member name exits 2" "$?" 2
+assert "malicious: ... saying the entry has an empty name" \
+	grep -q 'has an empty name' "$TMP/mal/en.err"
+assert "malicious: unzip -t accepts the empty name (known divergence)" \
+	unzip -tqq "$TMP/mal/en.zip"
+
+python3 "$ORACLE" craft nul "$TMP/mal/nul.zip" >/dev/null
+"$ZIPC" -Tf "$TMP/mal/nul.zip" >/dev/null 2>"$TMP/mal/nul.err"
+eq "malicious: a NUL in the name exits 2" "$?" 2
+assert "malicious: ... saying the name has a NUL in it" \
+	grep -q 'NUL in its name' "$TMP/mal/nul.err"
+assert "malicious: unzip -t accepts that one too (known divergence)" \
+	unzip -tqq "$TMP/mal/nul.zip"
+
+# The backslash that does not escape.  Without this the rule could be
+# "refuse every backslash", which is safe and wrong: a backslash is an
+# ordinary character in a Unix filename and the suite would not notice.
+python3 "$ORACLE" craft backslash-ok "$TMP/mal/ok.zip" >/dev/null
+"$ZIPC" -Tvf "$TMP/mal/ok.zip" >"$TMP/mal/ok.out" 2>"$TMP/mal/ok.err"
+eq "malicious: a backslash that does not escape is accepted, exit 0" "$?" 0
+eq "malicious: ... and its five bytes are tested" \
+	"$(awk -F'\t' '{print $1" "$3}' "$TMP/mal/ok.out")" 'weird\name.txt 5'
+assert "malicious: unzip -t accepts it as well" unzip -tqq "$TMP/mal/ok.zip"
+
+# --------------------------------------------------------------------- #
 # 7. truncation: every prefix of a real archive                         #
 # --------------------------------------------------------------------- #
 # A ZIP keeps its index at the end, so every proper prefix of one is an
@@ -846,7 +948,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 166
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 208
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -895,8 +997,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# if it had existed then.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 52 of these, and no more" \
-		"$selfpass" 52
+	eq "harness: the stand-in run passes 66 of these, and no more" \
+		"$selfpass" 66
 fi
 
 echo

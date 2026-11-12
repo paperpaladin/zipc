@@ -219,6 +219,17 @@ are only ever invoked by `t/run.sh`.
       had been sitting unused since it was written; against it, unzip -t
       exits 2 and zipfile's testzip names the member, and zipc -T exited 0.
 - [ ] the path resolver and its refusals
+      landed: the name half, shared with -c. unsafe_name now also refuses a
+      backslash component that climbs out and a drive letter, both of which
+      matter because an archive is carried between extractors, and -T runs
+      every central directory name through it before the local header is
+      read and before the isdir skip. A backslash that does not escape is
+      accepted, which is the case that stops the rule being "refuse every
+      backslash"; watched red both ways.
+      remains: the resolver itself, which is the part only -x needs: the
+      destination realpath, each component checked as it is created, O_NOFOLLOW
+      or equivalent so a symlink already sitting in the destination cannot be
+      followed, and the refusal of a symlink member.
 - [x] the zip bomb caps
       done: the declared-size caps are in, 1 GiB per member and 2 GiB
       over the archive, checked over the whole central directory before
@@ -312,13 +323,25 @@ are only ever invoked by `t/run.sh`.
       -t and -T under timeout. Every one exits 2, none on a signal, none
       hanging, and unzip -t refuses all 323 prefixes as well. Watched red by
       making a missing EOCD exit 0: 602 of the 646.
+      also done: the name half of the malicious-archive sweep. Eleven of
+      the thirteen forges are called now, 42 assertions: escape,
+      escape-deep, absolute, backslash, backslash-mixed, drive and
+      dotdot-only are refused with exit 1 and a REFUSING line naming the
+      reason; nul and empty-name are exit 2, since read_cd rejects the
+      directory entry before there is a member to skip; abs-canary carries
+      the canary's own path and the canary is checked unmodified and unread
+      by mtime and atime; backslash-ok is accepted and its bytes tested.
+      found: no oracle refuses any of the twelve. unzip -t exits 0 on all
+      of them, names included, because it checks CRCs and does not look at
+      names. unzip extracting them writes nothing outside the destination,
+      which is the half that matters, but it gets there by rewriting the
+      name: ../escape becomes escape, a/b/../../../escape becomes
+      a/b/escape, .. becomes __, and /escape is extracted as escape with
+      exit 1. Safe by sanitising, which is the behaviour invariant 1 exists
+      to rule out here.
       remaining: the same sweep at the structural boundaries of a large
-      archive, the -x leg of it (there is no -x yet), and the whole
-      malicious-archive sweep, whose forges are written and uncalled.
-      t/oracle.py has escape, escape-deep, absolute, abs-canary, backslash,
-      backslash-mixed, backslash-ok, drive, nul, dotdot-only, symlink,
-      symlink-dir and empty-name waiting for it. Measured now: zipc -T
-      refuses nul and empty-name with exit 2 and accepts the other ten,
-      which is defensible while nothing is written to disk and is exactly
-      what the resolver item has to change.
+      archive, the -x leg of it (there is no -x yet), and the two symlink
+      forges. symlink and symlink-dir have safe NAMES, so the name rule
+      cannot touch them and the refusal is the resolver's, with -x; section
+      6a pins what -T does with one today.
 - [ ] README

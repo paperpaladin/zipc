@@ -76,23 +76,24 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **169 passed, 0 failed**, and then `make overread`, which is
+`make test`: **211 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **52 of the 167
-assertions pass against it**. Those 52 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **66 of the 209
+assertions pass against it**. Those 66 are not reading zipc:
 
-- 34 are facts about the oracles alone. `unzip -t` accepting an archive
+- 44 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
-- 13 pass because doing nothing is indistinguishable from the right answer:
+- 17 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, the usage text not offering `-C`,
-  `-t` exiting 0. Each is paired with an assertion that does read zipc, and
-  that is the one which goes red.
+  `-t` exiting 0, the canary outside the destination going untouched. Each
+  is paired with an assertion that does read zipc, and that is the one
+  which goes red.
 - 5 are the harness checking itself, including the assertion count.
 
 The number is pinned to a literal and goes up when an assertion stops
@@ -229,6 +230,43 @@ size against the local file header's. An archive whose directory says
 zipc extracts using the directory, so a directory that disagrees with the
 member is a refusal and not a warning.
 
+## What it refuses to read
+
+`-T` runs every name in the central directory through the same rule `-c`
+applies to a path, before the local header is read and before directory
+members are skipped. So
+`../escape`, `a/b/../../../escape`, `/escape`, `..\..\escape`,
+`a/..\../escape`, `C:\escape` and `..` are each exit 1 with a `REFUSING`
+line naming the reason. A backslash component and a drive letter are in the
+rule because an archive gets carried between extractors: `..\..\escape` is
+one legal filename here and three components climbing out on Windows. A
+backslash that does not escape, `weird\name.txt`, is accepted and tested,
+which is what stops the rule becoming "refuse every backslash".
+
+An embedded NUL and an empty name are exit 2 rather than exit 1, because
+the directory entry is rejected before there is a member to skip: a
+length-counted name field holding a NUL is two names, and which one a reader
+believes depends on where it stops.
+
+`-t` lists all of them. Refusing to list a hostile archive helps nobody,
+and the listing is what a caller uses to decide.
+
+No oracle backs any of this. `unzip -t` exits 0 on all twelve of the
+hostile archives, names included, because it checks CRCs and never looks at
+a name. `unzip` extracting them writes nothing outside the destination,
+which is the half that matters, but it gets there by rewriting the name:
+`../escape` arrives as `escape`, `a/b/../../../escape` as `a/b/escape`,
+`..` as `__`, and `/escape` as `escape` with exit 1. Silent sanitisation is
+the behaviour invariant 1 rules out here, since the file written then has a
+different name from the one the listing showed.
+
+Two of the thirteen forged archives are not covered. `symlink` and
+`symlink-dir`, the two-member attack where a symlink out of the destination
+is followed by a member written through it, have perfectly safe names, so
+no name rule can reach them. That refusal belongs to the path resolver and
+to `-x`, neither of which exists; `PLAN.md` says so under the resolver
+item.
+
 ## What it refuses, deliberately
 
 Each of these is a refusal, not a best effort, because a wrong answer
@@ -257,8 +295,8 @@ otherwise.
 ## Still to come
 
 The deflater, extraction to disk, data descriptors and Zip64 on the write
-side, and the malicious-archive corpus. The truncation sweep is half
-written: every byte offset of a 323-byte archive, 646 cuts, each fed to `-t`
+side, and the two symlink forges, which need the path resolver. The
+truncation sweep is half written: every byte offset of a 323-byte archive, 646 cuts, each fed to `-t`
 and `-T` and required to exit 2 with no signal and no hang, which they do,
 as does `unzip -t`. The structural boundaries of a large archive and the
 `-x` leg of it are not there, `-x` not existing yet. `PLAN.md` tracks the
