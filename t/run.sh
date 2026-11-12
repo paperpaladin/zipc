@@ -29,8 +29,55 @@ assert() { local n=$1; shift; if "$@" >/dev/null 2>&1; then ok "$n"; else no "$n
 # refute <name> <cmd...>  -- passes if the command FAILS
 refute() { local n=$1; shift; if "$@" >/dev/null 2>&1; then no "$n"; else ok "$n"; fi; }
 eq() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1 (got '$2' want '$3')"; fi; }
+# eqne/dfne: eq and diff with the oracle's side required to be non-empty.
+# Two programs that both failed to run print the same empty string, and
+# `diff` of two empty files is clean, so a comparison against an oracle that
+# is not there passes.  See the refusal below for the measurement.
+eqne() {
+	if [ -z "$2$3" ]; then no "$1 (both sides empty: did the oracle run?)"
+	else eq "$1" "$2" "$3"; fi
+}
+dfne() {
+	if [ -s "$2" ]; then assert "$1" diff -u "$2" "$3"
+	else no "$1 (the oracle's output is empty)"; fi
+}
 
 [ -x "$ZIPC" ] || { echo "no $ZIPC -- run make first"; exit 1; }
+
+# --------------------------------------------------------------------- #
+# The oracles have to be installed, or there is nothing here to grade    #
+# against.                                                              #
+# --------------------------------------------------------------------- #
+# Info-ZIP's unzip, zip and zipinfo and Python's zipfile are the authority
+# for nearly every claim below, and python3 also forges every archive no
+# archiver will write.  A run without them is not a smaller run: it is a run
+# whose oracle comparisons compare nothing.
+#
+# Measured, with the Info-ZIP binaries off PATH and nothing else changed:
+# 95 passed, 25 failed, and 31 of those 95 passes name unzip, zipinfo,
+# zipfile or Info-ZIP in their own description.  "write: every name, CRC and
+# size matches Info-ZIP's own zip -0" was one of them, diffing two empty
+# files; nine were `refute unzip -t ...` divergence checks, which pass when
+# there is no unzip to disagree with.  So this refuses, like corex does when
+# gdb is missing, rather than reporting a smaller green number.
+miss=
+for tool in unzip zip zipinfo python3; do
+	command -v "$tool" >/dev/null 2>&1 || miss="$miss $tool"
+done
+if [ -n "$miss" ]; then
+	echo "zipc: no oracle:$miss not installed" >&2
+	echo "  Info-ZIP unzip 6.00 and zip 3.0 grade both directions of every" >&2
+	echo "  interop claim in this suite, and python3's zipfile is the third" >&2
+	echo "  reader and the forge for every crafted archive.  Without them a" >&2
+	echo "  run compares program output against nothing and passes.  Install" >&2
+	echo "  unzip and zip (Info-ZIP) and re-run." >&2
+	exit 2
+fi
+# Which versions, in the output, so a run that disagrees can be read later.
+# Not asserted: a newer Info-ZIP is a reason to re-read the divergences in
+# section 1, not a reason to fail.
+echo "oracles: $(unzip -v 2>&1 | head -1), $(zip -v 2>&1 | sed -n '2p' |
+	sed 's/^This is //;s/,.*//'), python $(python3 -V 2>&1 | cut -d' ' -f2)"
 
 # --------------------------------------------------------------------- #
 # 0. the harness itself                                                 #
@@ -62,15 +109,15 @@ zc_names() { "$ZIPC" -tf "$1" 2>/dev/null | LC_ALL=C sort; }
 uz_names() { unzip -Z1 "$1" 2>/dev/null | LC_ALL=C sort; }
 
 assert "zip wrote something unzip likes" unzip -t "$TMP/plain.zip"
-eq "EOCD: entry count matches unzip" "$(nent "$TMP/plain.zip")" \
+eqne "EOCD: entry count matches unzip" "$(nent "$TMP/plain.zip")" \
 	"$(unzip -l "$TMP/plain.zip" | tail -1 | awk '{print $2}')"
-eq "EOCD: member names match unzip" "$(zc_names "$TMP/plain.zip")" \
+eqne "EOCD: member names match unzip" "$(zc_names "$TMP/plain.zip")" \
 	"$(uz_names "$TMP/plain.zip")"
 
 # A comment pushes the EOCD away from the end of the file.
 (cd "$TMP" && cp plain.zip commented.zip && \
 	printf 'a comment with some length to it' | zip -q -z commented.zip)
-eq "EOCD: found behind a comment" "$(zc_names "$TMP/commented.zip")" \
+eqne "EOCD: found behind a comment" "$(zc_names "$TMP/commented.zip")" \
 	"$(uz_names "$TMP/plain.zip")"
 assert "EOCD: unzip agrees the commented archive is fine" unzip -t "$TMP/commented.zip"
 
@@ -83,9 +130,9 @@ assert "EOCD: unzip agrees the commented archive is fine" unzip -t "$TMP/comment
 	printf 'decoy PK\005\006 tail' | zip -q -z near.zip)
 assert "EOCD: zip -z wrote a signature-bearing comment unzip still reads" \
 	unzip -t "$TMP/near.zip"
-eq "EOCD: signature in the comment, near the end: names match unzip" \
+eqne "EOCD: signature in the comment, near the end: names match unzip" \
 	"$(zc_names "$TMP/near.zip")" "$(uz_names "$TMP/near.zip")"
-eq "EOCD: ... and match the same archive without the comment" \
+eqne "EOCD: ... and match the same archive without the comment" \
 	"$(zc_names "$TMP/near.zip")" "$(uz_names "$TMP/plain.zip")"
 # zipfile does not survive it.  _EndRecData takes the last occurrence of the
 # signature with rfind(), finds 12 bytes of record where it wants 22, and
@@ -110,7 +157,7 @@ refute "EOCD: zipfile cannot read it either (known divergence)" \
 # Compared against unzip's reading of the same archive without the comment,
 # not against zipc's own: two readers that both fail print nothing, and the
 # first version of this line passed with find_end deleted.
-eq "EOCD: zipc reads the far decoy, names as unzip reads them uncommented" \
+eqne "EOCD: zipc reads the far decoy, names as unzip reads them uncommented" \
 	"$(zc_names "$TMP/far.zip")" "$(uz_names "$TMP/plain.zip")"
 
 # The decoy as the final 22 bytes of the file: its own comment-length field
@@ -160,10 +207,10 @@ cd_agree() {
 	zc_info "$z" >"$TMP/zc.txt" 2>"$TMP/zc.err"
 	py_info "$z" >"$TMP/py.txt" 2>/dev/null
 	zi_info "$z" >"$TMP/zi.txt" 2>/dev/null
-	assert "$tag: central directory, zipc == zipfile" \
-		diff -u "$TMP/py.txt" "$TMP/zc.txt"
-	assert "$tag: central directory, zipc == zipinfo -v" \
-		diff -u "$TMP/zi.txt" "$TMP/zc.txt"
+	dfne "$tag: central directory, zipc == zipfile" \
+		"$TMP/py.txt" "$TMP/zc.txt"
+	dfne "$tag: central directory, zipc == zipinfo -v" \
+		"$TMP/zi.txt" "$TMP/zc.txt"
 }
 
 for how in 0 1 9; do
@@ -176,7 +223,7 @@ cd_agree "zip -X" "$TMP/cdX.zip"
 # -t with no -v is just names, and must equal zipfile's.
 "$ZIPC" -tf "$TMP/cd9.zip" | LC_ALL=C sort >"$TMP/zc.names"
 python3 "$ORACLE" names "$TMP/cd9.zip" | LC_ALL=C sort >"$TMP/py.names"
-assert "names: zipc == zipfile" diff -u "$TMP/py.names" "$TMP/zc.names"
+dfne "names: zipc == zipfile" "$TMP/py.names" "$TMP/zc.names"
 eq "names: member count" "$(wc -l <"$TMP/zc.names")" 4
 
 # An entry whose signature is wrong: the directory is not optional structure,
@@ -238,8 +285,8 @@ crc_agree() {
 	# to be wrong.
 	zi_info "$z" | awk -F'\t' '$1 !~ /\/$/ {
 		printf "%s\t%08x\t%d\n", $1, $3, $5 }' | LC_ALL=C sort >"$TMP/crc.zi"
-	assert "$tag: computed CRC and size == zipinfo's declared" \
-		diff -u "$TMP/crc.zi" "$TMP/crc.zc"
+	dfne "$tag: computed CRC and size == zipinfo's declared" \
+		"$TMP/crc.zi" "$TMP/crc.zc"
 }
 crc_agree "zip -0" "$TMP/cd0.zip"
 
@@ -365,8 +412,8 @@ crcsize() { zi_info "$1" | awk -F'\t' '{printf "%s\t%s\t%s\n",$1,$3,$5}' |
 	LC_ALL=C sort; }
 crcsize "$TMP/w.zip" >"$TMP/w.crc"
 crcsize "$TMP/iz.zip" >"$TMP/iz.crc"
-assert "write: every name, CRC and size matches Info-ZIP's own zip -0" \
-	diff -u "$TMP/iz.crc" "$TMP/w.crc"
+dfne "write: every name, CRC and size matches Info-ZIP's own zip -0" \
+	"$TMP/iz.crc" "$TMP/w.crc"
 
 # Member order.  PLAN.md says directories are recursed in sorted order, and
 # the archive has to say so too: readdir order is the filesystem's business
