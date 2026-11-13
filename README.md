@@ -76,20 +76,20 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **211 passed, 0 failed**, and then `make overread`, which is
+`make test`: **215 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **66 of the 209
-assertions pass against it**. Those 66 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **68 of the 213
+assertions pass against it**. Those 68 are not reading zipc:
 
-- 44 are facts about the oracles alone. `unzip -t` accepting an archive
+- 45 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
-- 17 pass because doing nothing is indistinguishable from the right answer:
+- 18 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, the usage text not offering `-C`,
   `-t` exiting 0, the canary outside the destination going untouched. Each
   is paired with an assertion that does read zipc, and that is the one
@@ -307,10 +307,18 @@ otherwise.
 
 The deflater, extraction to disk, data descriptors and Zip64 on the write
 side, and the two symlink forges, which need the path resolver. The
-truncation sweep is half written: every byte offset of a 323-byte archive, 646 cuts, each fed to `-t`
-and `-T` and required to exit 2 with no signal and no hang, which they do,
-as does `unzip -t`. The structural boundaries of a large archive and the
-`-x` leg of it are not there, `-x` not existing yet. `PLAN.md` tracks the
-rest as numbered items.
+truncation sweep covers two shapes. Every byte offset of a 323-byte
+archive, 646 cuts, and the 152 structural boundaries of the 6 MB write
+corpus, 462 runs, each fed to `-t` and `-T` under a timeout and required to
+exit 2 with no signal and no hang, which they do, as does `unzip -t`.
+
+A prefix of a ZIP never carries an end-of-central-directory record, so every
+one of those cuts is refused by the backwards scan and nothing past it runs.
+So each boundary below the directory is also spliced: the bytes up to the
+cut, then the whole directory and the EOCD, which does carry a record whose
+directory offset now points past the end of a shorter file. Deleting
+`cd_plausible`'s bounds check kills 158 of the spliced runs with SIGSEGV and
+is caught by nothing else in the suite. The `-x` leg is not there, `-x` not
+existing yet. `PLAN.md` tracks the rest as numbered items.
 
 GPL-3.0-or-later.

@@ -33,6 +33,50 @@ def cmd_names(path):
             out(n)
 
 
+def cmd_cdoff(path):
+    """The offset the central directory starts at.  For splicing a truncated
+    member region back onto an intact directory."""
+    with zipfile.ZipFile(path) as z:
+        out(z.start_dir)
+
+
+def cmd_bounds(path):
+    """Every structural offset in the archive, one per line, ascending.
+
+    For the truncation sweep over a large archive, where cutting at every
+    byte would take minutes and the cuts that matter are the ones that land
+    inside a length field or just before a record.  Each local header's
+    start, the end of its fixed part, the end of its name, the start and end
+    of its data, the central directory's start and the end of each entry's
+    fixed part, the end-of-central-directory record, and one byte short of
+    the file.
+
+    The local extra field's length is read out of the local header itself
+    rather than taken from the central directory's copy, because the two are
+    allowed to differ and the data does not start where the central
+    directory's extra would put it.
+    """
+    data = open(path, 'rb').read()
+    offs = {0, len(data) - 1}
+    with zipfile.ZipFile(path) as z:
+        for i in z.infolist():
+            o = i.header_offset
+            nl, el = struct.unpack_from('<HH', data, o + 26)
+            offs |= {o, o + 30, o + 30 + nl, o + 30 + nl + el,
+                     o + 30 + nl + el + i.compress_size}
+        cd = z.start_dir
+        offs.add(cd)
+        p = cd
+        while p + 46 <= len(data) and data[p:p + 4] == b'PK\x01\x02':
+            nl, el, cl = struct.unpack_from('<HHH', data, p + 28)
+            offs |= {p, p + 46}
+            p += 46 + nl + el + cl
+        offs.add(p)			# the EOCD record
+        offs.add(p + 10)
+    for o in sorted(x for x in offs if 0 <= x < len(data)):
+        out(o)
+
+
 def cmd_info(path):
     """name<TAB>method<TAB>crc<TAB>csize<TAB>usize<TAB>header_offset.
 

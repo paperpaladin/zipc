@@ -346,8 +346,30 @@ are only ever invoked by `t/run.sh`.
       a/b/escape, .. becomes __, and /escape is extracted as escape with
       exit 1. Safe by sanitising, which is the behaviour invariant 1 exists
       to rule out here.
-      remaining: the same sweep at the structural boundaries of a large
-      archive, the -x leg of it (there is no -x yet), and the two symlink
+      also done: the structural boundaries of a large archive, 462 runs
+      over the 6 MB write corpus. 152 offsets from t/oracle.py's bounds,
+      which reads them with zipfile: each local header's start, the end of
+      its fixed part, the end of its name, the start and end of its data,
+      the directory's start, the end of each entry's fixed part, the EOCD
+      and one byte short of the file. Both -t and -T at every offset, under
+      timeout, all exit 2, and unzip -t refuses every one of them too.
+      found: a prefix of a ZIP never carries an end-of-central-directory
+      record, so every cut in the byte sweep and in this one is refused by
+      the backwards scan and nothing past it is reached. So each offset
+      below the directory is also spliced -- the bytes up to the cut, then
+      the whole directory and the EOCD -- which does carry a record, whose
+      directory offset now points past the end of a shorter file. That is
+      the shape that reaches cd_plausible. Deleting cd_plausible's bounds
+      check kills 158 of the spliced runs with SIGSEGV and is caught by
+      NOTHING else in the suite, the 646-cut byte sweep included.
+      found: the first version spliced at every offset and demanded exit 2
+      from all of them. 19 of the 152 offsets are inside the directory
+      itself, where the prefix already holds the directory the EOCD points
+      at, so the splice is a sound archive with a second copy of the
+      directory after the first and exit 0 is right. unzip agreed with zipc
+      on one of them, which is what showed the sweep was wrong rather than
+      the reader.
+      remaining: the -x leg of it (there is no -x yet), and the two symlink
       forges. symlink and symlink-dir have safe NAMES, so the name rule
       cannot touch them and the refusal is the resolver's, with -x; section
       6a pins what -T does with one today.

@@ -888,6 +888,77 @@ eq "truncation: unzip -t refuses every prefix too${truzbad:+ [$truzbad]}" \
 assert "truncation: the sweep was over an archive worth cutting" \
 	test "$trruns" -ge 600
 
+# The same thing at the structural boundaries of a large archive, which is
+# the half of this item the byte sweep cannot do: 646 cuts of a 323-byte
+# archive is cheap, and 6 million of a 6 MB one is not.  The offsets come
+# from t/oracle.py's bounds, which reads them with zipfile: each local
+# header's start, the end of its fixed part, the end of its name, the start
+# and end of its data, the central directory's start, the end of each
+# entry's fixed part, the EOCD record and one byte short of the file.
+#
+# The archive is the write corpus, so the cuts land in a 6 MB archive of
+# twelve members including an empty file, an empty directory and a 5 MB
+# member -- offsets past 65535 and past the point where a reader has
+# buffered anything, neither of which the small sweep reaches.
+#
+# Each offset is also spliced: the bytes up to the cut, followed by the
+# whole central directory and the EOCD.  A prefix of a ZIP never carries an
+# end-of-central-directory record, so every cut in the sweep above is
+# refused by the backwards scan and nothing past it is reached.  The spliced
+# form does carry one, and its directory offset now points past the end of a
+# shorter file, so it is the shape that reaches cd_plausible and the bounds
+# checks in read_cd.  Both must still be exit 2 and neither may crash.
+python3 "$ORACLE" bounds "$TMP/w.zip" >"$TMP/bounds"
+bn=$(wc -l <"$TMP/bounds")
+bcd=$(python3 "$ORACLE" cdoff "$TMP/w.zip")
+tail -c "+$((bcd + 1))" "$TMP/w.zip" >"$TMP/w.cd"
+eq "truncation: the central directory was found to splice back on" \
+	"$(test -s "$TMP/w.cd" && echo yes)" yes
+bsig=; bwrong=; bruns=0; bbadn=0; buzn=0
+while read -r i; do
+	head -c "$i" "$TMP/w.zip" >"$TMP/bcut.zip"
+	# Only below the directory.  At or above it the prefix already holds
+	# the directory the EOCD points at, so the splice is a valid archive
+	# with a second copy of the directory after the first, and exit 0 is
+	# the right answer: 19 of these offsets are in the directory itself
+	# and all four runs of each were demanding exit 2 from a sound file.
+	# unzip agreed with zipc on one of them, which is what made it clear
+	# the sweep was wrong rather than the reader.
+	bsplit=bcut
+	if [ "$i" -lt "$bcd" ]; then
+		cat "$TMP/bcut.zip" "$TMP/w.cd" >"$TMP/bspl.zip"
+		bsplit="bcut bspl"
+	fi
+	for m in t T; do
+		for f in $bsplit; do
+			timeout 20 "$ZIPC" "-${m}f" "$TMP/$f.zip" \
+				>/dev/null 2>&1
+			r=$?
+			bruns=$((bruns + 1))
+			[ "$r" -eq 2 ] && continue
+			bbadn=$((bbadn + 1))
+			if [ "$r" -ge 124 ]; then
+				[ ${#bsig} -lt 60 ] &&
+					bsig="$bsig -$m@$f:$i=$r"
+			elif [ ${#bwrong} -lt 60 ]; then
+				bwrong="$bwrong -$m@$f:$i=$r"
+			fi
+		done
+	done
+	for f in $bsplit; do
+		timeout 20 unzip -tqq "$TMP/$f.zip" >/dev/null 2>&1 &&
+			buzn=$((buzn + 1))
+	done
+done <"$TMP/bounds"
+bnote=; [ "$bbadn" -gt 0 ] && bnote=" [$bsig$bwrong ]"
+eq "truncation: all $bruns boundary cuts and splices of a 6 MB archive exit 2$bnote" \
+	"$bbadn" 0
+eq "truncation: unzip -t refuses every one of them too" "$buzn" 0
+# The offsets are computed, so a bounds that returned nothing would make the
+# sweep above pass having run no cuts at all.
+assert "truncation: the boundary list covers every member and record" \
+	test "$bn" -ge 100
+
 # --------------------------------------------------------------------- #
 # The modes that are not written yet have to refuse, not pretend.
 #
@@ -948,7 +1019,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 208
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 212
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -997,8 +1068,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# if it had existed then.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 66 of these, and no more" \
-		"$selfpass" 66
+	eq "harness: the stand-in run passes 68 of these, and no more" \
+		"$selfpass" 68
 fi
 
 echo
