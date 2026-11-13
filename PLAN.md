@@ -140,6 +140,13 @@ are only ever invoked by `t/run.sh`.
    was invisible as well. `make overread` is the witness, and it is part of
    `make test`: the same planted read of o.p[o.n] exits 0 with the rounded
    buffer and 86 with the buffer sized to the member.
+   Then the rest of the file, because one fix is not a sweep. There are
+   four of these buffers: the archive (slurp), the decompression output,
+   the file -c reads each member from, and the archive being assembled with
+   its central directory. The third is measured by the write half of `make
+   overread`, planted at data.p[data.n]; the last two are trimmed on the
+   same reasoning with no planted read against them, and the Makefile says
+   so rather than implying four measurements.
 
 ## Non-goals
 

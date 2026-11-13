@@ -1228,6 +1228,12 @@ static int read_whole(const char *path, Buf *b)
 		b->n += (size_t)r;
 	}
 	close(fd);
+	/* Sized to the file, for the same reason slurp() and member_bytes()
+	 * are: the caller CRCs b->p over b->n bytes and copies the same
+	 * extent into the archive, and bneed() left this at 64 KiB for a
+	 * thirteen-byte file.  `make overread` plants a read at data.p[data.n]
+	 * in emit() and measures both builds. */
+	btrim(b);
 	return 1;
 }
 
@@ -1253,6 +1259,13 @@ static void emit(const char *path, const char *name, int isdir,
 	nozip64(nwrit >= 0xFFFFu, "this many members");
 	if (nl > 0xFFFF)
 		die("member name longer than 65535 bytes");
+#ifdef ZIPC_PLANT_OVERREAD
+	/* The write-side half of `make overread`: a read one byte past the
+	 * file's bytes, where the CRC below and the copy into the archive
+	 * read from. */
+	if (data.n)
+		plant_sink = data.p[data.n];
+#endif
 	if (!isdir)
 		crc = crc32b(data.p, data.n);
 
@@ -1404,6 +1417,14 @@ static void finish(const char *name)
 	bu32(&arc, (uint32_t)cdsize);
 	bu32(&arc, (uint32_t)cdoff);
 	bu16(&arc, 0);		/* no archive comment */
+
+	/* Sized to the archive before it is written.  These two hold bytes
+	 * zipc produced rather than bytes somebody else chose, so they are
+	 * the least likely of the four to hide anything, and no planted read
+	 * has been run against them: trimmed on the same reasoning as the
+	 * other three, not on a measurement. */
+	btrim(&cdir);
+	btrim(&arc);
 
 	FILE *f = stdout;
 	if (name && strcmp(name, "-") != 0) {
