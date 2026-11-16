@@ -81,7 +81,7 @@ two symlink forges are what is left, needing the resolver and `-x`.
 
 Of the oracles, both directions of the `unzip`/`zipinfo` and `zipfile`
 differentials are wired up for STORE. The malicious-archive sweep covers
-eleven of the thirteen forges, by name, and the truncation sweep covers
+twelve of the fourteen forges, by name, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 both are item 17 and both still want the `-x` leg.
 
@@ -339,8 +339,15 @@ are only ever invoked by `t/run.sh`.
       -t and -T under timeout. Every one exits 2, none on a signal, none
       hanging, and unzip -t refuses all 323 prefixes as well. Watched red by
       making a missing EOCD exit 0: 602 of the 646.
-      also done: the name half of the malicious-archive sweep. Eleven of
-      the thirteen forges are called now, 42 assertions: escape,
+      also done: the accept direction. The sweep proved only that zipc
+      refuses, which accepts any amount of over-refusal: with the ".."
+      rule loosened from a component that IS ".." to one that CONTAINS it,
+      measured, 215 passed and 0 failed while zipc refused a..b, ..x, x..,
+      ..., ..a/b and a/..b/c. unzip extracts all six under their own names,
+      so dots-ok is now a forge and five assertions grade the acceptance
+      against Info-ZIP. tarx had the same gap and the same loosening.
+      also done: the name half of the malicious-archive sweep. Twelve of
+      the fourteen forges are called now, 47 assertions: escape,
       escape-deep, absolute, backslash, backslash-mixed, drive and
       dotdot-only are refused with exit 1 and a REFUSING line naming the
       reason; nul and empty-name are exit 2, since read_cd rejects the

@@ -329,6 +329,18 @@ def craft_backslash_ok(path):
     _raw(path, [('weird\\name.txt', b'fine\n', 0)])
 
 
+DOTS_OK = ['a..b', '..x', 'x..', '...', '..a/b', 'a/..b/c']
+
+
+def craft_dots_ok(path):
+    """Six names that contain ".." and escape nothing.  The rule is about a
+    component that IS "..", and the loose version of it, a component that
+    merely contains "..", refuses every one of these while the suite stays
+    green: tarx had exactly that and refused `a..b`, `..x`, `x..` and `...`.
+    Info-ZIP extracts all six under their own names."""
+    _raw(path, [(n, b'fine\n', 0) for n in DOTS_OK])
+
+
 def craft_nul(path):
     _raw(path, [('good\x00/../escape', b'OWNED\n', 0)])
 

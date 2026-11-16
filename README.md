@@ -76,20 +76,20 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **215 passed, 0 failed**, and then `make overread`, which is
+`make test`: **220 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **68 of the 213
-assertions pass against it**. Those 68 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **72 of the 218
+assertions pass against it**. Those 72 are not reading zipc:
 
-- 45 are facts about the oracles alone. `unzip -t` accepting an archive
+- 48 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
-- 18 pass because doing nothing is indistinguishable from the right answer:
+- 19 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, the usage text not offering `-C`,
   `-t` exiting 0, the canary outside the destination going untouched. Each
   is paired with an assertion that does read zipc, and that is the one
@@ -254,6 +254,19 @@ one legal filename here and three components climbing out on Windows. A
 backslash that does not escape, `weird\name.txt`, is accepted and tested,
 which is what stops the rule becoming "refuse every backslash".
 
+Six names that contain `..` and escape nothing are accepted and tested as
+well: `a..b`, `..x`, `x..`, `...`, `..a/b` and `a/..b/c`. `unzip` extracts
+all six under their own names, so Info-ZIP is the authority for calling
+them safe rather than our own reading of the rule. They are here because
+the rest of this section only ever proves zipc refuses, and a sweep with no
+accept direction cannot tell a rule that refuses the right names from one
+that refuses too many. The loose version of this rule is one word away, a
+component that contains `..` rather than one that is `..`, and it was
+measured before the assertions were written: **215 passed, 0 failed with
+all six refused**. `tarx` had the same gap and the same loosening left its
+fifteen hostile archives green while it refused `a..b`, `..x`, `x..` and
+`...`, all of which GNU tar extracts.
+
 An embedded NUL and an empty name are exit 2 rather than exit 1, because
 the directory entry is rejected before there is a member to skip: a
 length-counted name field holding a NUL is two names, and which one a reader
@@ -271,7 +284,7 @@ which is the half that matters, but it gets there by rewriting the name:
 the behaviour invariant 1 rules out here, since the file written then has a
 different name from the one the listing showed.
 
-Two of the thirteen forged archives are not covered. `symlink` and
+Two of the fourteen forged archives are not covered. `symlink` and
 `symlink-dir`, the two-member attack where a symlink out of the destination
 is followed by a member written through it, have perfectly safe names, so
 no name rule can reach them. That refusal belongs to the path resolver and

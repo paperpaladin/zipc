@@ -835,6 +835,32 @@ eq "malicious: ... and its five bytes are tested" \
 	"$(awk -F'\t' '{print $1" "$3}' "$TMP/mal/ok.out")" 'weird\name.txt 5'
 assert "malicious: unzip -t accepts it as well" unzip -tqq "$TMP/mal/ok.zip"
 
+# Names that contain ".." and escape nothing, which is the accept direction
+# the rest of this section does not have.  Twelve forges that only ever
+# prove zipc refuses cannot tell a rule that refuses the right names from
+# one that refuses too many, and the loose version of this rule is one word
+# away: a component that CONTAINS ".." rather than one that IS "..".
+# Measured here before the assertion was written, with the rule loosened
+# that way and nothing else changed: 215 passed, 0 failed, while zipc
+# refused all six of these.  tarx had the same gap and the same loosening
+# left its fifteen hostile archives green.
+#
+# Info-ZIP is the authority for calling them safe: `unzip` extracts all six
+# under their own names, with none of the rewriting it does to `../escape`.
+dots=$(printf '%s\n' ... ..a/b ..x a..b a/..b/c x..)
+python3 "$ORACLE" craft dots-ok "$TMP/mal/dots.zip" >/dev/null
+"$ZIPC" -Tvf "$TMP/mal/dots.zip" >"$TMP/mal/dots.out" 2>"$TMP/mal/dots.err"
+eq "malicious: six safe names containing \"..\" are accepted, exit 0" "$?" 0
+eq "malicious: ... and all six are tested under their own names" \
+	"$(awk -F'\t' '{print $1}' "$TMP/mal/dots.out" | LC_ALL=C sort)" "$dots"
+assert "malicious: unzip -t accepts them" unzip -tqq "$TMP/mal/dots.zip"
+mkdir -p "$TMP/mal/dots-out"
+(cd "$TMP/mal/dots-out" && unzip -qq "$TMP/mal/dots.zip")
+eq "malicious: ... and unzip extracts them, exit 0" "$?" 0
+eq "malicious: ... under those names, none of them rewritten" \
+	"$(cd "$TMP/mal/dots-out" && find . -type f | sed 's|^\./||' |
+		LC_ALL=C sort)" "$dots"
+
 # --------------------------------------------------------------------- #
 # 7. truncation: every prefix of a real archive                         #
 # --------------------------------------------------------------------- #
@@ -1019,7 +1045,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 212
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 217
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1068,8 +1094,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# if it had existed then.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 68 of these, and no more" \
-		"$selfpass" 68
+	eq "harness: the stand-in run passes 72 of these, and no more" \
+		"$selfpass" 72
 fi
 
 echo
