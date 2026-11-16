@@ -5,12 +5,13 @@
 `zipc` is a ZIP archive reader and writer: one C11 file, no libraries, no
 shelling out.
 
-As of the last commit the write side does not exist. This section
-describes the finished tool, the thing a plan is for; "Status, as of the
-last commit" below says what the binary actually does, and the binary itself
-refuses the unimplemented modes instead of accepting them silently. The
-pointer is here because this was the first thing a reader saw and it read as
-a feature list.
+As of the last commit the write side stores and does not deflate, and
+nothing extracts to disk. This section describes the finished tool, the
+thing a plan is for; "Status, as of the last commit" below says what the
+binary actually does, and the binary itself refuses the unimplemented modes
+instead of accepting them silently. The pointer is here because this was
+the first thing a reader saw and it read as a feature list. It also said
+the write side did not exist for several commits after it did.
 
 ```
 zipc -c|-t|-T|-x [-v] [-0] [-D] [-Z] [-f ARCHIVE] [-C DIR] [PATH...]
@@ -72,9 +73,17 @@ the flags. Writing anything that would need Zip64 (a member or an archive
 over 4 GB, or more than 65534 members) exits 3 before a byte is written
 rather than truncating a size field.
 
+Invariant 3 is closed: the per-member and whole-archive declared-size caps,
+the expansion ratio with its size floor, and the decompressor's output
+limit. Invariant 2 is closed on the write side and half closed on the read
+side, where every central-directory name goes through the same rule and the
+two symlink forges are what is left, needing the resolver and `-x`.
+
 Of the oracles, both directions of the `unzip`/`zipinfo` and `zipfile`
-differentials are wired up for STORE. The malicious-archive and truncation
-sweeps are item 17.
+differentials are wired up for STORE. The malicious-archive sweep covers
+eleven of the thirteen forges, by name, and the truncation sweep covers
+every byte of a small archive and every structural boundary of a 6 MB one;
+both are item 17 and both still want the `-x` leg.
 
 ## Hard invariant
 
