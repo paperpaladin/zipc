@@ -925,9 +925,17 @@ eq "truncation: all $trruns cuts exit 2, no signal and no hang$trnote" \
 	"$trbadn" 0
 eq "truncation: unzip -t refuses every prefix too${truzbad:+ [$truzbad]}" \
 	"$truzn" 0
-# A sweep over a 22-byte archive would pass without reaching a length field.
-assert "truncation: the sweep was over an archive worth cutting" \
-	test "$trruns" -ge 600
+# That the sweep ran, which used to be a floor: trruns -ge 600 over 646
+# runs, so 46 cuts could stop happening and nothing would say so.  A count
+# with slack in it is somewhere a defect can sit, which is how classv's
+# fuzz sweep absorbed a real verifier defect as one more allowed false
+# accept.  Both halves are exact here, and neither is a number worked out
+# by hand: the cut count is the archive's own length, and what makes the
+# archive worth cutting is what is in it rather than how big it is.
+eq "truncation: every byte offset of the archive was cut, under -t and -T" \
+	"$trruns" "$((trn * 2))"
+eq "truncation: ... of an archive unzip lists two stored members in" \
+	"$(unzip -Z1 "$TMP/tr.zip" | wc -l)" 2
 
 # The same thing at the structural boundaries of a large archive, which is
 # the half of this item the byte sweep cannot do: 646 cuts of a 323-byte
@@ -956,7 +964,7 @@ bcd=$(python3 "$ORACLE" cdoff "$TMP/w.zip")
 tail -c "+$((bcd + 1))" "$TMP/w.zip" >"$TMP/w.cd"
 eq "truncation: the central directory was found to splice back on" \
 	"$(test -s "$TMP/w.cd" && echo yes)" yes
-bsig=; bwrong=; bruns=0; bbadn=0; buzn=0
+bsig=; bwrong=; bruns=0; bbadn=0; buzn=0; bbelow=0
 while read -r i; do
 	head -c "$i" "$TMP/w.zip" >"$TMP/bcut.zip"
 	# Only below the directory.  At or above it the prefix already holds
@@ -970,6 +978,7 @@ while read -r i; do
 	if [ "$i" -lt "$bcd" ]; then
 		cat "$TMP/bcut.zip" "$TMP/w.cd" >"$TMP/bspl.zip"
 		bsplit="bcut bspl"
+		bbelow=$((bbelow + 1))
 	fi
 	for m in t T; do
 		for f in $bsplit; do
@@ -997,9 +1006,21 @@ eq "truncation: all $bruns boundary cuts and splices of a 6 MB archive exit 2$bn
 	"$bbadn" 0
 eq "truncation: unzip -t refuses every one of them too" "$buzn" 0
 # The offsets are computed, so a bounds that returned nothing would make the
-# sweep above pass having run no cuts at all.
-assert "truncation: the boundary list covers every member and record" \
-	test "$bn" -ge 100
+# sweep above pass having run no cuts at all.  That used to be bn -ge 100
+# over 161 offsets, which leaves 61 of them free to stop being cut inside
+# the slack: with bounds truncated to the first 20 members, measured, bn is
+# 123 and the floor is green while 17 members are no longer cut at.  So the
+# check is what the offsets are, not how many came back: every member's
+# local header and the central directory have to be among them.
+#
+# Both facts in one assertion, because splitting them gave one that cannot
+# fail.  Against the stand-in there is no archive, bounds comes back empty,
+# and bruns = (bn + bbelow) * 2 is 0 = 0.  The count of headers found is 0
+# against 38 either way, so joined they still go red.
+python3 "$ORACLE" headeroffs "$TMP/w.zip" >"$TMP/hoffs"
+eq "truncation: all 37 local headers and the directory are among the offsets, each cut under -t and -T" \
+	"$(awk 'NR==FNR{b[$1];next} ($1 in b)' "$TMP/bounds" "$TMP/hoffs" |
+		wc -l) $bruns" "38 $(( (bn + bbelow) * 2 ))"
 
 # --------------------------------------------------------------------- #
 # The modes that are not written yet have to refuse, not pretend.
@@ -1061,7 +1082,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 218
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 219
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1110,8 +1131,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# if it had existed then.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 72 of these, and no more" \
-		"$selfpass" 72
+	eq "harness: the stand-in run passes 73 of these, and no more" \
+		"$selfpass" 73
 fi
 
 echo

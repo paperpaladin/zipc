@@ -82,16 +82,16 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **221 passed, 0 failed**, and then `make overread`, which is
+`make test`: **222 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **72 of the 219
-assertions pass against it**. Those 72 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **73 of the 220
+assertions pass against it**. Those 73 are not reading zipc:
 
-- 48 are facts about the oracles alone. `unzip -t` accepting an archive
+- 49 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
@@ -330,6 +330,16 @@ truncation sweep covers two shapes. Every byte offset of a 323-byte
 archive, 646 cuts, and the 161 structural boundaries of the 6 MB write
 corpus, 490 runs, each fed to `-t` and `-T` under a timeout and required to
 exit 2 with no signal and no hang, which they do, as does `unzip -t`.
+
+That both sweeps ran used to be two floors, `trruns -ge 600` over 646 runs
+and `bn -ge 100` over 161 offsets. A count with slack in it is somewhere a
+defect can sit: with `bounds` truncated to the first 20 members, measured,
+`bn` is 123 and the floor is green while 17 members are no longer being cut
+at. Both are exact now, and the second one asks what the offsets are rather
+than how many came back: every member's local header offset and the central
+directory's must be among them, 38 of them, and every offset in the list
+must have been run. Those two facts are one assertion, because split in
+two the run count is `0 = 0` against a stand-in that writes no archive.
 
 A prefix of a ZIP never carries an end-of-central-directory record, so every
 one of those cuts is refused by the backwards scan and nothing past it runs.

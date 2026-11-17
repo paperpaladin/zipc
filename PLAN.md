@@ -371,6 +371,16 @@ are only ever invoked by `t/run.sh`.
       a/b/escape, .. becomes __, and /escape is extracted as escape with
       exit 1. Safe by sanitising, which is the behaviour invariant 1 exists
       to rule out here.
+      also done: both sweeps now prove they ran on what the offsets are
+      rather than on a count under a bound. trruns -ge 600 over 646 runs
+      and bn -ge 100 over 161 offsets were the two floors; with bounds
+      truncated to the first 20 members, measured, bn is 123 and the floor
+      is green while 17 members are not cut at. The byte sweep's count is
+      the archive's own length now, and the boundary sweep requires all 37
+      local header offsets and the directory offset to be among its
+      offsets and every offset in the list to have been run. Those two are
+      one assertion: split in two, the run count is 0 = 0 against a
+      stand-in that writes no archive, and that is how it was caught.
       also done: the structural boundaries of a large archive, 490 runs
       over the 6 MB write corpus. 161 offsets from t/oracle.py's bounds,
       which reads them with zipfile: each local header's start, the end of

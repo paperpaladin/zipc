@@ -77,6 +77,21 @@ def cmd_bounds(path):
         out(o)
 
 
+def cmd_headeroffs(path):
+    """Each member's local header offset, then the central directory's.
+
+    The boundary sweep used to prove it was worth running with a floor on
+    how many offsets came back, 100 of 161, which leaves 61 free to vanish
+    without a word.  These are the offsets that have to be in the list for
+    it to be a sweep over every member, so the sweep is checked on what its
+    items are instead.
+    """
+    with zipfile.ZipFile(path) as z:
+        offs = sorted([i.header_offset for i in z.infolist()] + [z.start_dir])
+    for o in offs:
+        out(o)
+
+
 def cmd_info(path):
     """name<TAB>method<TAB>crc<TAB>csize<TAB>usize<TAB>header_offset.
 
