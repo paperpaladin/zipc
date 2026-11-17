@@ -955,38 +955,44 @@ eq "truncation: ... of an archive unzip lists two stored members in" \
 # whole central directory and the EOCD.  A prefix of a ZIP never carries an
 # end-of-central-directory record, so every cut in the sweep above is
 # refused by the backwards scan and nothing past it is reached.  The spliced
-# form does carry one, and its directory offset now points past the end of a
-# shorter file, so it is the shape that reaches cd_plausible and the bounds
-# checks in read_cd.  Both must still be exit 2 and neither may crash.
+# form does carry one, and below the directory its offset now points past
+# the end of a shorter file, so it is the shape that reaches cd_plausible
+# and the bounds checks in read_cd.  Those must be exit 2 and must not
+# crash.
+#
+# At or above the directory the splice is a different thing: the prefix
+# already holds the directory the EOCD points at, so what follows the cut
+# is a second copy of it and the file can be sound.  The sweep used not to
+# build those at all, on the reasoning that exit 2 would be wrong for them,
+# which left the whole accept side of it unrun: 77 of the 161 offsets, and
+# with them any way of telling a splice that produces a sound archive from
+# a splice harness that produces rubbish at every offset and collects exit
+# 2 from all of it.  They are built and run now, with 0 and 2 both allowed
+# and a signal or a hang allowed at neither.  Measured: zipc exits 0 on 80
+# of those 154 runs and 2 on 74.
 python3 "$ORACLE" bounds "$TMP/w.zip" >"$TMP/bounds"
 bn=$(wc -l <"$TMP/bounds")
 bcd=$(python3 "$ORACLE" cdoff "$TMP/w.zip")
 tail -c "+$((bcd + 1))" "$TMP/w.zip" >"$TMP/w.cd"
 eq "truncation: the central directory was found to splice back on" \
 	"$(test -s "$TMP/w.cd" && echo yes)" yes
-bsig=; bwrong=; bruns=0; bbadn=0; buzn=0; bbelow=0
+bsig=; bwrong=; bruns=0; bbadn=0; buzn=0; bab0=0; bab2=0; buzab=0
 while read -r i; do
 	head -c "$i" "$TMP/w.zip" >"$TMP/bcut.zip"
-	# Only below the directory.  At or above it the prefix already holds
-	# the directory the EOCD points at, so the splice is a valid archive
-	# with a second copy of the directory after the first, and exit 0 is
-	# the right answer: 19 of these offsets are in the directory itself
-	# and all four runs of each were demanding exit 2 from a sound file.
-	# unzip agreed with zipc on one of them, which is what made it clear
-	# the sweep was wrong rather than the reader.
-	bsplit=bcut
-	if [ "$i" -lt "$bcd" ]; then
-		cat "$TMP/bcut.zip" "$TMP/w.cd" >"$TMP/bspl.zip"
-		bsplit="bcut bspl"
-		bbelow=$((bbelow + 1))
-	fi
+	cat "$TMP/bcut.zip" "$TMP/w.cd" >"$TMP/bspl.zip"
 	for m in t T; do
-		for f in $bsplit; do
+		for f in bcut bspl; do
 			timeout 20 "$ZIPC" "-${m}f" "$TMP/$f.zip" \
 				>/dev/null 2>&1
 			r=$?
 			bruns=$((bruns + 1))
-			[ "$r" -eq 2 ] && continue
+			if [ "$f" = bspl ] && [ "$i" -ge "$bcd" ]; then
+				[ "$r" -eq 0 ] && bab0=$((bab0 + 1))
+				[ "$r" -eq 2 ] && bab2=$((bab2 + 1))
+				[ "$r" -eq 0 ] || [ "$r" -eq 2 ] && continue
+			else
+				[ "$r" -eq 2 ] && continue
+			fi
 			bbadn=$((bbadn + 1))
 			if [ "$r" -ge 124 ]; then
 				[ ${#bsig} -lt 60 ] &&
@@ -996,15 +1002,40 @@ while read -r i; do
 			fi
 		done
 	done
-	for f in $bsplit; do
-		timeout 20 unzip -tqq "$TMP/$f.zip" >/dev/null 2>&1 &&
+	for f in bcut bspl; do
+		timeout 20 unzip -tqq "$TMP/$f.zip" >/dev/null 2>&1 || continue
+		if [ "$f" = bspl ] && [ "$i" -ge "$bcd" ]; then
+			buzab=$((buzab + 1))
+		else
 			buzn=$((buzn + 1))
+		fi
 	done
 done <"$TMP/bounds"
 bnote=; [ "$bbadn" -gt 0 ] && bnote=" [$bsig$bwrong ]"
-eq "truncation: all $bruns boundary cuts and splices of a 6 MB archive exit 2$bnote" \
+eq "truncation: all $bruns boundary cuts and splices of a 6 MB archive answer, none on a signal$bnote" \
 	"$bbadn" 0
-eq "truncation: unzip -t refuses every one of them too" "$buzn" 0
+eq "truncation: zipc reads $bab0 of the 154 at-or-above-directory splices and refuses $bab2" \
+	"$bab0 $bab2" "80 74"
+eq "truncation: unzip -t refuses every cut, and every splice below the directory" "$buzn" 0
+# unzip accepts exactly one of the 77 above it, the splice at the directory
+# offset itself, which is the original archive.  The other 76 it refuses
+# with "not enough memory for bomb detection" and exit 4, which is its
+# bomb heuristic running out of room rather than a judgement on the
+# structure, so it is no oracle for the other 76 either way.
+eq "truncation: ... and accepts one splice above it, the one that is a sound archive" \
+	"$buzab" 1
+# The accept direction, which the sweep had none of: that one splice is the
+# original archive byte for byte.  Without it nothing says the splicing
+# produces a readable file at any offset, and a harness that wrote rubbish
+# at all 161 would collect exit 2 from every cut and read as green.  derx
+# replaced the cmp in its agree() with true and 163 passes went on being
+# reported over comparisons that had stopped happening.
+head -c "$bcd" "$TMP/w.zip" >"$TMP/b0.zip"
+cat "$TMP/w.cd" >>"$TMP/b0.zip"
+assert "truncation: the splice at the directory offset is the archive itself" \
+	cmp -s "$TMP/b0.zip" "$TMP/w.zip"
+eqne "truncation: ... and zipc and unzip list the same members in it" \
+	"$(zc_names "$TMP/b0.zip")" "$(uz_names "$TMP/b0.zip")"
 # The offsets are computed, so a bounds that returned nothing would make the
 # sweep above pass having run no cuts at all.  That used to be bn -ge 100
 # over 161 offsets, which leaves 61 of them free to stop being cut inside
@@ -1020,7 +1051,7 @@ eq "truncation: unzip -t refuses every one of them too" "$buzn" 0
 python3 "$ORACLE" headeroffs "$TMP/w.zip" >"$TMP/hoffs"
 eq "truncation: all 37 local headers and the directory are among the offsets, each cut under -t and -T" \
 	"$(awk 'NR==FNR{b[$1];next} ($1 in b)' "$TMP/bounds" "$TMP/hoffs" |
-		wc -l) $bruns" "38 $(( (bn + bbelow) * 2 ))"
+		wc -l) $bruns" "38 $((bn * 4))"
 
 # --------------------------------------------------------------------- #
 # The modes that are not written yet have to refuse, not pretend.
@@ -1082,7 +1113,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 219
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 223
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #

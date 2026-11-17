@@ -381,7 +381,7 @@ are only ever invoked by `t/run.sh`.
       offsets and every offset in the list to have been run. Those two are
       one assertion: split in two, the run count is 0 = 0 against a
       stand-in that writes no archive, and that is how it was caught.
-      also done: the structural boundaries of a large archive, 490 runs
+      also done: the structural boundaries of a large archive, 644 runs
       over the 6 MB write corpus. 161 offsets from t/oracle.py's bounds,
       which reads them with zipfile: each local header's start, the end of
       its fixed part, the end of its name, the start and end of its data,
@@ -398,12 +398,29 @@ are only ever invoked by `t/run.sh`.
       check kills 158 of the spliced runs with SIGSEGV and is caught by
       NOTHING else in the suite, the 646-cut byte sweep included.
       found: the first version spliced at every offset and demanded exit 2
-      from all of them. 19 of the 161 offsets are inside the directory
-      itself, where the prefix already holds the directory the EOCD points
-      at, so the splice is a sound archive with a second copy of the
-      directory after the first and exit 0 is right. unzip agreed with zipc
-      on one of them, which is what showed the sweep was wrong rather than
-      the reader.
+      from all of them. The offsets at or above the directory are not that
+      shape: the prefix already holds the directory the EOCD points at, so
+      what follows the cut is a second copy of it and the file can be
+      sound. unzip agreed with zipc on one of them, which is what showed
+      the sweep was wrong rather than the reader. The response was to stop
+      building those splices, which took the whole accept side of the sweep
+      out with it. 77 of the 161 offsets, counted now rather than from the
+      "19" this item used to claim.
+      also done: those 77 are spliced and run again, 154 runs, with 0 and 2
+      both allowed and a signal or a hang allowed at neither. zipc reads 80
+      of them and refuses 74. unzip refuses 76 of the 77 with "not enough
+      memory for bomb detection" and exit 4, which is its bomb heuristic
+      running out of room rather than a judgement on the structure, so it
+      is no oracle for those either way.
+      found: nothing in the sweep said the splicing produced a readable
+      file at any offset. Measured, with the directory spliced on from 99
+      bytes past where it starts: 222 passed, 0 failed, all 322 spliced
+      runs rubbish and all of them collecting the exit 2 the sweep wanted.
+      The splice at the directory offset is the archive itself, byte for
+      byte, so that is the accept direction: cmp against w.zip, and zipc
+      and unzip listing the same members in it. The same plant now fails
+      four assertions. Same shape as derx's agree() with its cmp replaced
+      by true.
       remaining: the -x leg of it (there is no -x yet), and the two symlink
       forges. symlink and symlink-dir have safe NAMES, so the name rule
       cannot touch them and the refusal is the resolver's, with -x; section

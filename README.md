@@ -82,13 +82,13 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **222 passed, 0 failed**, and then `make overread`, which is
+`make test`: **226 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **73 of the 220
+place, a shell script that prints nothing and exits 0, and **73 of the 224
 assertions pass against it**. Those 73 are not reading zipc:
 
 - 49 are facts about the oracles alone. `unzip -t` accepting an archive
@@ -328,7 +328,7 @@ The deflater, extraction to disk, data descriptors and Zip64 on the write
 side, and the two symlink forges, which need the path resolver. The
 truncation sweep covers two shapes. Every byte offset of a 323-byte
 archive, 646 cuts, and the 161 structural boundaries of the 6 MB write
-corpus, 490 runs, each fed to `-t` and `-T` under a timeout and required to
+corpus, 644 runs, each fed to `-t` and `-T` under a timeout and required to
 exit 2 with no signal and no hang, which they do, as does `unzip -t`.
 
 That both sweeps ran used to be two floors, `trruns -ge 600` over 646 runs
@@ -347,7 +347,23 @@ So each boundary below the directory is also spliced: the bytes up to the
 cut, then the whole directory and the EOCD, which does carry a record whose
 directory offset now points past the end of a shorter file. Deleting
 `cd_plausible`'s bounds check kills 158 of the spliced runs with SIGSEGV and
-is caught by nothing else in the suite. The `-x` leg is not there, `-x` not
+is caught by nothing else in the suite.
+
+The 77 offsets at or above the directory are a different shape, since the
+prefix already holds the directory the EOCD points at and the splice can be
+a sound archive. The sweep used not to build those at all, which took its
+whole accept side out with it: nothing said the splicing produced a
+readable file at any offset. With the directory spliced on from 99 bytes
+past where it starts, measured, all 322 spliced runs were rubbish, all of
+them collected the exit 2 the sweep wanted, and it reported **222 passed, 0
+failed**. The splice at the directory offset is the archive itself byte for
+byte, so that is now checked with `cmp`, and `zipc` and `unzip` must list
+the same members in it. The other 76 are run with 0 and 2 both allowed and
+neither a signal nor a hang allowed at any: zipc reads 80 of those 154 runs
+and refuses 74. `unzip` refuses 76 of the 77 with "not enough memory for
+bomb detection" and exit 4, its bomb heuristic running out of room rather
+than a judgement on the structure, so it is no oracle for them either
+way. The `-x` leg is not there, `-x` not
 existing yet. `PLAN.md` tracks the rest as numbered items.
 
 GPL-3.0-or-later.
