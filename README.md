@@ -38,10 +38,16 @@ implemented.
   producing an archive that decodes to the wrong length.
 - **Appending, updating, deleting, member selection, junking paths.** None
   of it. An archive is written once from a list of paths.
-- **Member order is ours, not an oracle's.** Directories are recursed in
-  sorted order so that two runs over the same tree give byte-identical
-  archives. Info-ZIP cannot confirm that choice: `zip -r` writes files
-  before subdirectories, in neither sorted nor readdir order.
+- **Member order is ours, not an oracle's.** Each directory's entries are
+  sorted and then recursed into, so two runs over the same tree give
+  byte-identical archives. Info-ZIP cannot confirm that choice: `zip -r`
+  writes files before subdirectories, in neither sorted nor readdir order.
+  That order is byte order on the whole path with `/` compared below every
+  other character, which is not the same as a plain byte sort:
+  `w/a/b/c/deep.txt` comes before `w/a..b/..x` because the writer is inside
+  `w/a` when it reaches either, while a plain sort puts `a..b` first. The
+  suite compared against a plain sort until the corpus gained a name that
+  could tell the two apart, and it now requires the corpus to hold one.
 - **Nothing we write is deflated**, so the stored path is the only one the
   round trip exercises. The 300 KB of urandom and the 1.6 MB of repeating
   text in the corpus are there for the deflater that is next.
@@ -76,13 +82,13 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **220 passed, 0 failed**, and then `make overread`, which is
+`make test`: **221 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **72 of the 218
+place, a shell script that prints nothing and exits 0, and **72 of the 219
 assertions pass against it**. Those 72 are not reading zipc:
 
 - 48 are facts about the oracles alone. `unzip -t` accepting an archive
@@ -321,8 +327,8 @@ otherwise.
 The deflater, extraction to disk, data descriptors and Zip64 on the write
 side, and the two symlink forges, which need the path resolver. The
 truncation sweep covers two shapes. Every byte offset of a 323-byte
-archive, 646 cuts, and the 152 structural boundaries of the 6 MB write
-corpus, 462 runs, each fed to `-t` and `-T` under a timeout and required to
+archive, 646 cuts, and the 161 structural boundaries of the 6 MB write
+corpus, 490 runs, each fed to `-t` and `-T` under a timeout and required to
 exit 2 with no signal and no hang, which they do, as does `unzip -t`.
 
 A prefix of a ZIP never carries an end-of-central-directory record, so every

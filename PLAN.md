@@ -280,11 +280,20 @@ are only ever invoked by `t/run.sh`.
       the corpus rule for this repo: a 5 MB file, a 1.6 MB file that
       compresses to almost nothing, 300 KB of urandom that does not
       compress at all, a file of every byte value, an empty file, an empty
-      directory, a 200-character path, a name with a space, and a name
-      with a diaeresis. unzip -t accepts the archive, unzip and zipfile
+      directory, a 200-character path, a name with a space, a name
+      with a diaeresis, and a..b/..x. unzip -t accepts the archive, unzip and zipfile
       both extract it to a tree diff -r calls identical, testzip() returns
       None, and the whole name/CRC/size table matches what Info-ZIP's own
       zip -0 computes over the same tree.
+      found: the corpus held no name containing "..", so the write side
+      could not see a loosening of unsafe_name at all, which is the same
+      rule -T uses. a..b/..x closes that, and adding it broke the member
+      order assertion: it compared against a plain byte sort of the paths,
+      and zipc sorts each directory and recurses, which is byte order with
+      "/" below every other character. The two agreed over every other
+      name in the corpus, so the old comparison was a true statement about
+      a weaker claim than it read as. The suite now sorts with "/" demoted
+      and requires the corpus to hold a name that tells the two apart.
       found: oracle.py's cmd_tree, written several commits ago and never
       called, had a wrong length assertion in it (the 200-character path
       is 196) and died a third of the way through building the tree. The
@@ -362,8 +371,8 @@ are only ever invoked by `t/run.sh`.
       a/b/escape, .. becomes __, and /escape is extracted as escape with
       exit 1. Safe by sanitising, which is the behaviour invariant 1 exists
       to rule out here.
-      also done: the structural boundaries of a large archive, 462 runs
-      over the 6 MB write corpus. 152 offsets from t/oracle.py's bounds,
+      also done: the structural boundaries of a large archive, 490 runs
+      over the 6 MB write corpus. 161 offsets from t/oracle.py's bounds,
       which reads them with zipfile: each local header's start, the end of
       its fixed part, the end of its name, the start and end of its data,
       the directory's start, the end of each entry's fixed part, the EOCD
@@ -379,7 +388,7 @@ are only ever invoked by `t/run.sh`.
       check kills 158 of the spliced runs with SIGSEGV and is caught by
       NOTHING else in the suite, the 646-cut byte sweep included.
       found: the first version spliced at every offset and demanded exit 2
-      from all of them. 19 of the 152 offsets are inside the directory
+      from all of them. 19 of the 161 offsets are inside the directory
       itself, where the prefix already holds the directory the EOCD points
       at, so the splice is a sound archive with a second copy of the
       directory after the first and exit 0 is right. unzip agreed with zipc

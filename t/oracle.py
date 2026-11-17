@@ -709,6 +709,13 @@ def cmd_tree(d):
     wr('empty', b'')			# an empty file
     wr('binary.dat', bytes(range(256)) * 40 + b'\0\0\0')
     wr('sp ace.txt', b'spaces in the name\n')
+    # A directory and a file whose names contain ".." and escape nothing.
+    # unsafe_name is shared between -T and -c, so a loosening of the ".."
+    # rule is a loosening of the writer too, and without this the write
+    # corpus held no such name and could not see it.  Both extractors diff
+    # the round trip, so the name has to survive as itself.
+    mk('a..b')
+    wr('a..b/..x', b'two dots that climb nowhere\n')
     # A name that is not ASCII.  Written as UTF-8 bytes, which is what the
     # filesystem holds; the writer has to set general-purpose bit 11 or
     # zipfile decodes the name as cp437 and extracts a different file name

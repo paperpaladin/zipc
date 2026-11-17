@@ -538,8 +538,8 @@ mkdir -p "$TMP/wt"
 # away and every assertion below still passed over the smaller corpus.
 assert "write: the round-trip tree was built" \
 	python3 "$ORACLE" tree "$TMP/wt/w"
-eq "write: ... with all ten files in it" \
-	"$(find "$TMP/wt/w" -type f | wc -l)" 10
+eq "write: ... with all eleven files in it" \
+	"$(find "$TMP/wt/w" -type f | wc -l)" 11
 (cd "$TMP/wt" && "$ZIPC" -c0 -f ../w.zip w) 2>"$TMP/w.err"
 eq "write: -c0 exits 0" "$?" 0
 eq "write: ... and says nothing on stderr" "$(cat "$TMP/w.err")" ""
@@ -590,10 +590,25 @@ dfne "write: every name, CRC and size matches Info-ZIP's own zip -0" \
 # over two empty directories, where seven of its byte-identical interop
 # claims passed against an emptied fixture, and httpd found it over two
 # empty files.
+#
+# "Sorted" needs saying precisely, and this assertion used to compare
+# against a plain byte sort of the whole path.  zipc sorts each directory's
+# entries and recurses, which is byte order with `/` compared BELOW every
+# other character: w/a/b/c/deep.txt comes before w/a..b/..x, because the
+# writer is inside w/a when it reaches either.  A plain sort puts a..b
+# first, since `.` is 0x2E and `/` is 0x2F.  The two agreed over every name
+# in the corpus until it gained a..b, and the old comparison was a true
+# statement about a weaker claim than it read as.  The tr demotes `/` to
+# 0x01 on both sides of the sort.
 python3 "$ORACLE" names "$TMP/w.zip" >"$TMP/w.order"
-LC_ALL=C sort "$TMP/w.order" >"$TMP/w.sorted"
+tr '/' '\1' <"$TMP/w.order" | LC_ALL=C sort | tr '\1' '/' >"$TMP/w.sorted"
 dfne "write: members are in sorted order, not readdir order" \
 	"$TMP/w.sorted" "$TMP/w.order"
+# And the corpus has to hold a name where the two orders differ, or the
+# line above is back to being the weaker claim and nothing says so.
+LC_ALL=C sort "$TMP/w.order" >"$TMP/w.flatsorted"
+refute "write: ... in an order a plain byte sort of the paths gets wrong" \
+	cmp -s "$TMP/w.flatsorted" "$TMP/w.order"
 
 # The empty file has to survive: it is the member a writer most easily
 # drops, and a suite that only counts members would not see it.
@@ -923,7 +938,8 @@ assert "truncation: the sweep was over an archive worth cutting" \
 # entry's fixed part, the EOCD record and one byte short of the file.
 #
 # The archive is the write corpus, so the cuts land in a 6 MB archive of
-# twelve members including an empty file, an empty directory and a 5 MB
+# eleven files and twenty-five directory entries, including an empty file,
+# an empty directory and a 5 MB
 # member -- offsets past 65535 and past the point where a reader has
 # buffered anything, neither of which the small sweep reaches.
 #
@@ -1045,7 +1061,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 217
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 218
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
