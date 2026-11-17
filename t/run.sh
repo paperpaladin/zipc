@@ -737,16 +737,6 @@ assert "multi-disk: ... and says which disk it was told it is on" \
 	grep -q 'multi-disk archives are not supported (disk 1 of 0)' "$TMP/md.err"
 refute "multi-disk: unzip refuses it too" unzip -t "$TMP/md.zip"
 
-# A symlink member, which is S_IFLNK in the top half of external_attr with
-# the target as the member's data.  The refusal the README is about belongs
-# to extraction and to -c, and -c does refuse one (section 6).  On the read
-# side there is nothing yet to refuse: -T writes nothing, so it checks the
-# target string's CRC like any other member's, and so does unzip -t.  Pinned
-# here so that the day -x exists this line has to change with it.
-python3 "$ORACLE" craft symlink "$TMP/sl.zip" >/dev/null
-eq "symlink: -T tests the target bytes like any other member" \
-	"$("$ZIPC" -Tvf "$TMP/sl.zip" | awk -F'\t' '{print $1" "$3}')" "link 11"
-assert "symlink: unzip -t does the same" unzip -tqq "$TMP/sl.zip"
 
 # --------------------------------------------------------------------- #
 # 6b. the malicious-archive sweep, on the names                         #
@@ -875,6 +865,71 @@ eq "malicious: ... and unzip extracts them, exit 0" "$?" 0
 eq "malicious: ... under those names, none of them rewritten" \
 	"$(cd "$TMP/mal/dots-out" && find . -type f | sed 's|^\./||' |
 		LC_ALL=C sort)" "$dots"
+
+# --------------------------------------------------------------------- #
+# 6c. the two symlink forges, which no name rule can reach              #
+# --------------------------------------------------------------------- #
+# A symlink member is S_IFLNK in the top 16 bits of external_attr with the
+# target as the member's data.  Both names below are perfectly safe, so
+# section 6b's rule cannot see either of them; the refusal is on the mode.
+# These two forges had been sitting in t/oracle.py uncalled, and the one
+# assertion that did use `symlink` pinned -T testing the target string's
+# CRC like any other member's, which is what unzip -t does.
+#
+# PLAN.md's non-goals refuse a symlink member outright rather than analyse
+# its target, which removes the class instead of the instance, and -c
+# already refuses one by its st_mode.  -T refuses one now as well: it is
+# what -x will be built on, and a refusal that only arrives with the
+# resolver is a refusal nothing can test today.
+python3 "$ORACLE" craft symlink "$TMP/mal/sl.zip" >/dev/null
+"$ZIPC" -Tf "$TMP/mal/sl.zip" >/dev/null 2>"$TMP/mal/sl.err"
+eq "symlink: a symlink member is refused, exit 1" "$?" 1
+assert "symlink: ... named as a symbolic link" \
+	grep -qF 'REFUSING unsafe member link: a symbolic link' "$TMP/mal/sl.err"
+assert "symlink: unzip -t accepts it, CRC of a target string (known divergence)" \
+	unzip -tqq "$TMP/mal/sl.zip"
+# What unzip extracting it does, measured: it creates the link, pointing
+# wherever the member said.  Nothing is written through it here, so that is
+# not an escape by itself; it is the first half of the attack below.
+mkdir -p "$TMP/mal/sx"
+(cd "$TMP/mal/sx" && unzip -qq "$TMP/mal/sl.zip")
+eq "symlink: unzip creates the link, pointing out of the destination" \
+	"$(readlink "$TMP/mal/sx/link")" /etc/passwd
+
+# The two-member attack: a symlink out of the destination, then a member
+# written through it.
+python3 "$ORACLE" craft symlink-dir "$TMP/mal/sld.zip" >/dev/null
+"$ZIPC" -Tvf "$TMP/mal/sld.zip" >"$TMP/mal/sld.out" 2>"$TMP/mal/sld.err"
+eq "symlink: the link in the two-member attack is refused, exit 1" "$?" 1
+assert "symlink: ... named as a symbolic link too" \
+	grep -qF 'REFUSING unsafe member out: a symbolic link' "$TMP/mal/sld.err"
+# The second member is an ordinary member with a safe name, so -T checks
+# its CRC and writes nothing.  Pinned, because with -x the resolver is what
+# has to refuse to write through a component it did not create.
+eq "symlink: ... and the member aimed through it is still tested by -T" \
+	"$(awk -F'\t' '{print $1}' "$TMP/mal/sld.out")" out/escape
+# unzip defers every symlink to the end of the run, so `out` is not a
+# directory when out/escape is written and checkdir refuses it.  The link
+# is created, nothing lands outside, and it gets there by the order it
+# works in rather than by any check on the path.
+mkdir -p "$TMP/mal/sdx/dest"
+(cd "$TMP/mal/sdx/dest" && unzip -qq "$TMP/mal/sld.zip") 2>/dev/null
+eq "symlink: unzip refuses the member written through it, exit 2" "$?" 2
+eq "symlink: ... having written nothing beside the destination" \
+	"$(find "$TMP/mal/sdx" -mindepth 1 -maxdepth 1 ! -name dest | wc -l)" 0
+
+# The accept direction: the same bits with a DOS host byte, where they are
+# not a st_mode at all.  Refusing on the bits alone would refuse an archive
+# for a coincidence, and unzip agrees that this one is an ordinary file.
+python3 "$ORACLE" craft symlink-dos "$TMP/mal/sldos.zip" >/dev/null
+"$ZIPC" -Tvf "$TMP/mal/sldos.zip" >"$TMP/mal/sldos.out" 2>"$TMP/mal/sldos.err"
+eq "symlink: the same bits under a DOS host byte are accepted, exit 0" "$?" 0
+eq "symlink: ... and the member's eleven bytes are tested" \
+	"$(awk -F'\t' '{print $1" "$3}' "$TMP/mal/sldos.out")" 'link 11'
+mkdir -p "$TMP/mal/sdos"
+(cd "$TMP/mal/sdos" && unzip -qq "$TMP/mal/sldos.zip")
+refute "symlink: ... and unzip extracts it as a file, not a link" \
+	test -L "$TMP/mal/sdos/link"
 
 # --------------------------------------------------------------------- #
 # 7. truncation: every prefix of a real archive                         #
@@ -1113,7 +1168,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 223
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 233
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1162,8 +1217,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# if it had existed then.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 73 of these, and no more" \
-		"$selfpass" 73
+	eq "harness: the stand-in run passes 78 of these, and no more" \
+		"$selfpass" 78
 fi
 
 echo

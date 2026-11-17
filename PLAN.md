@@ -75,13 +75,15 @@ rather than truncating a size field.
 
 Invariant 3 is closed: the per-member and whole-archive declared-size caps,
 the expansion ratio with its size floor, and the decompressor's output
-limit. Invariant 2 is closed on the write side and half closed on the read
-side, where every central-directory name goes through the same rule and the
-two symlink forges are what is left, needing the resolver and `-x`.
+limit. Invariant 2 is closed on the write side, and on the read side every
+central-directory name goes through the same rule and a symlink member is
+refused on its mode. What is left of it is a symlink already sitting in the
+destination, which only a resolver walking real directories can see, so it
+needs `-x`.
 
 Of the oracles, both directions of the `unzip`/`zipinfo` and `zipfile`
 differentials are wired up for STORE. The malicious-archive sweep covers
-twelve of the fourteen forges, by name, and the truncation sweep covers
+all fourteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 both are item 17 and both still want the `-x` leg.
 
@@ -242,10 +244,29 @@ are only ever invoked by `t/run.sh`.
       read and before the isdir skip. A backslash that does not escape is
       accepted, which is the case that stops the rule being "refuse every
       backslash"; watched red both ways.
+      landed: the symlink member, which is the half no name can judge. -T
+      refuses one on the mode in the top 16 bits of external_attr, gated on
+      the host byte in version_made_by, which is the only thing that makes
+      those bits a st_mode. That reaches both the one-member forge and the
+      two-member attack, since the attack's symlink is the first member and
+      the refusal does not depend on its target. unzip -t accepts all three
+      archives, so it is an asserted divergence; unzip extracting the
+      one-member forge creates link -> /etc/passwd.
+      found: refusing on the mode bits alone refuses an archive for a
+      coincidence. craft_symlink_dos is the same bits with a DOS host byte,
+      where they are not a st_mode, and unzip extracts that member as an
+      ordinary file. With the host-byte gate dropped, two assertions go
+      red; with the refusal dropped, five.
+      found: unzip is safe about the two-member attack by the order it
+      works in. It defers every symlink to the end of the run, so `out` is
+      not a directory when out/escape is written and checkdir refuses it
+      with exit 2. Nothing lands outside, and no path is examined to get
+      there.
       remains: the resolver itself, which is the part only -x needs: the
-      destination realpath, each component checked as it is created, O_NOFOLLOW
-      or equivalent so a symlink already sitting in the destination cannot be
-      followed, and the refusal of a symlink member.
+      destination realpath, each component checked as it is created, and
+      O_NOFOLLOW or equivalent so a symlink already sitting in the
+      destination cannot be followed. That is the last open piece of
+      invariant 2.
 - [x] the zip bomb caps
       done: the declared-size caps are in, 1 GiB per member and 2 GiB
       over the archive, checked over the whole central directory before
@@ -421,8 +442,9 @@ are only ever invoked by `t/run.sh`.
       and unzip listing the same members in it. The same plant now fails
       four assertions. Same shape as derx's agree() with its cmp replaced
       by true.
-      remaining: the -x leg of it (there is no -x yet), and the two symlink
-      forges. symlink and symlink-dir have safe NAMES, so the name rule
-      cannot touch them and the refusal is the resolver's, with -x; section
-      6a pins what -T does with one today.
+      also done: the two symlink forges, in section 6c. Both have safe
+      NAMES, so the name rule cannot touch either, and the refusal is on
+      the member's mode; see the resolver item. So all fourteen forges are
+      called now.
+      remaining: the -x leg of it (there is no -x yet).
 - [ ] README

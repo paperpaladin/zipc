@@ -82,20 +82,20 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **226 passed, 0 failed**, and then `make overread`, which is
+`make test`: **236 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **73 of the 224
-assertions pass against it**. Those 73 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **78 of the 234
+assertions pass against it**. Those 78 are not reading zipc:
 
-- 49 are facts about the oracles alone. `unzip -t` accepting an archive
+- 53 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
-- 19 pass because doing nothing is indistinguishable from the right answer:
+- 20 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, the usage text not offering `-C`,
   `-t` exiting 0, the canary outside the destination going untouched. Each
   is paired with an assertion that does read zipc, and that is the one
@@ -290,12 +290,13 @@ which is the half that matters, but it gets there by rewriting the name:
 the behaviour invariant 1 rules out here, since the file written then has a
 different name from the one the listing showed.
 
-Two of the fourteen forged archives are not covered. `symlink` and
-`symlink-dir`, the two-member attack where a symlink out of the destination
-is followed by a member written through it, have perfectly safe names, so
-no name rule can reach them. That refusal belongs to the path resolver and
-to `-x`, neither of which exists; `PLAN.md` says so under the resolver
-item.
+All fourteen forged archives are covered now. `symlink` and `symlink-dir`,
+the two-member attack where a symlink out of the destination is followed by
+a member written through it, have perfectly safe names, so no name rule can
+reach either: both are refused on the member's mode instead, which is the
+bullet below. What is left of invariant 2 is a symlink already sitting in
+the destination, which only a path resolver walking real directories can
+see, and that needs `-x`.
 
 ## What it refuses, deliberately
 
@@ -306,14 +307,24 @@ about an archive is worse than no answer:
   member (general-purpose bit 0) is refused, not extracted as garbage.
 - Methods other than 0 and 8. No bzip2, LZMA, XZ, Zstandard, Deflate64,
   Shrink/Reduce/Implode.
-- Symlink members, on the write side. `-c` refuses one with a `REFUSING`
-  line and exit 1, and the member does not appear in the archive. On the
-  read side there is no such refusal and this used to say there was: `-T`
-  checks a symlink member's target string against its CRC like any other
-  member, which is what `unzip -t` does too. Nothing is written to disk
-  yet, so there is nothing for a refusal to prevent; the point of refusing
-  one outright is to remove a class of extraction escape, and that belongs
-  with `-x`.
+- Symlink members, on both sides. `-c` refuses one by its `st_mode`, and
+  `-T` refuses one by the mode in the top 16 bits of `external_attr`, each
+  with a `REFUSING` line and exit 1. The rule is gated on the host byte in
+  `version_made_by`: those bits are a `st_mode` only for a Unix-made
+  entry, and `unzip` reads them the same way, so the same bits under a DOS
+  host byte are accepted and `unzip` extracts that member as an ordinary
+  file. Refusing on the bits alone would refuse an archive for a
+  coincidence, and the suite has that case as `symlink-dos`.
+
+  `unzip -t` accepts all of them, since testing a member never follows a
+  target, so this is an asserted divergence. `unzip` extracting the
+  one-member forge creates `link -> /etc/passwd`. On the two-member attack,
+  a symlink `out -> ..` followed by a member `out/escape`, it creates the
+  link, refuses the second member with `checkdir error: out exists but is
+  not directory` and exit 2, and writes nothing outside. It gets there
+  because it defers every symlink to the end of the run, so `out` is not a
+  directory when `out/escape` is written: the order it works in, not a
+  check on the path.
 - Multi-disk and split archives. A nonzero disk number in the EOCD is exit
   2, naming the disk it was told it is on. `unzip` refuses the same forged
   archive.
@@ -325,7 +336,10 @@ otherwise.
 ## Still to come
 
 The deflater, extraction to disk, data descriptors and Zip64 on the write
-side, and the two symlink forges, which need the path resolver. The
+side, and the path resolver: a destination realpath, each component checked
+as it is created, and `O_NOFOLLOW` so a symlink already in the destination
+cannot be followed. That last one is the only part of invariant 2 still
+open and it needs `-x`. The
 truncation sweep covers two shapes. Every byte offset of a 323-byte
 archive, 646 cuts, and the 161 structural boundaries of the 6 MB write
 corpus, 644 runs, each fed to `-t` and `-T` under a timeout and required to

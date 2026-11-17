@@ -377,6 +377,24 @@ def craft_symlink_dir(path):
                 ('out/escape', b'OWNED\n', 0)])
 
 
+def craft_symlink_dos(path):
+    """The same S_IFLNK|0777 bits, with version_made_by saying DOS.
+
+    The top 16 bits of external_attr are a st_mode only for a Unix-made
+    entry; under any other host they are that host's attribute word and
+    0xA1FF means nothing.  Refusing on the bits alone would refuse an
+    archive for a coincidence, and unzip does not: it extracts this one as
+    an ordinary file.  So this is the accept direction for the symlink
+    rule, graded by Info-ZIP rather than by our reading of it.
+    """
+    with zipfile.ZipFile(path, 'w') as z:
+        zi = zipfile.ZipInfo(filename='link')
+        zi.create_system = 0		# DOS, not Unix
+        zi.external_attr = 0o120777 << 16
+        zi.date_time = (2024, 1, 1, 0, 0, 0)
+        z.writestr(zi, b'/etc/passwd')
+
+
 def craft_empty_name(path):
     _raw(path, [('', b'OWNED\n', 0)])
 

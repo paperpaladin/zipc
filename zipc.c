@@ -677,7 +677,7 @@ typedef struct {
 	char *name;
 	uint64_t usize, csize, localoff;
 	uint32_t crc, extattr;
-	unsigned method, flags, dostime, dosdate;
+	unsigned method, flags, dostime, dosdate, madeby;
 	int zip64;		/* a Zip64 extra field supplied one of the above */
 	int isdir;
 } Ent;
@@ -753,6 +753,7 @@ static Ent *read_cd(const End *e)
 			    (unsigned long long)i, r32(p));
 		Ent *t = &v[i];
 		memset(t, 0, sizeof *t);
+		t->madeby = r16(p + 4);
 		t->flags = r16(p + 8);
 		t->method = r16(p + 10);
 		t->dostime = r16(p + 12);
@@ -1181,6 +1182,31 @@ static int utf8_name(const char *s)
  * cannot be judged by a name at all.  -c refuses one by its st_mode.  On
  * read it belongs with -x, which does not exist yet, and PLAN.md says so
  * rather than this comment implying the set is complete. */
+/* The other half of invariant 2, and the half no name rule can reach: a
+ * symlink member.  Its target is the member's data, so `out -> ..` followed
+ * by a member called `out/escape` writes outside the destination under two
+ * names that are both perfectly safe.  PLAN.md's non-goals refuse a symlink
+ * member outright rather than analyse its target, which removes the class
+ * instead of the instance, and -c already refuses one by its st_mode.
+ *
+ * The host byte is what makes this a rule and not a guess.  The top 16 bits
+ * of external_attr are a st_mode only when version_made_by says the archive
+ * was made on Unix; under any other host they are that host's attribute
+ * word, where 0xA1FF means nothing in particular.  Refusing on the bits
+ * alone would refuse an archive for a coincidence, and unzip does not: it
+ * honours the mode only for a Unix-made entry too.  t/oracle.py's
+ * symlink-dos is that case and the suite requires it to be accepted.
+ *
+ * `unzip -t` accepts all three of these archives, because testing a member
+ * never follows its target.  That divergence is asserted rather than
+ * skipped: -T is what -x will be built on, and a symlink member that only
+ * becomes a refusal once the resolver exists is a refusal nothing can test
+ * today. */
+static int ent_islink(const Ent *t)
+{
+	return (t->madeby >> 8) == 3 && ((t->extattr >> 16) & 0xF000u) == 0xA000u;
+}
+
 static const char *unsafe_name(const char *n)
 {
 	if (!*n)
@@ -1580,6 +1606,10 @@ int main(int argc, char **argv)
 			const char *bad_nm = unsafe_name(v[k].name);
 			if (bad_nm) {
 				refuse(v[k].name, bad_nm);
+				continue;
+			}
+			if (ent_islink(&v[k])) {
+				refuse(v[k].name, "a symbolic link");
 				continue;
 			}
 			uint64_t off = member_data(&v[k]);
