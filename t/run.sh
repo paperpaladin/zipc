@@ -931,6 +931,34 @@ mkdir -p "$TMP/mal/sdos"
 refute "symlink: ... and unzip extracts it as a file, not a link" \
 	test -L "$TMP/mal/sdos/link"
 
+# The other edge of the same rule, and the reason the -c rule does not
+# travel to it.  add_path refuses anything that is not a regular file or a
+# directory, by st_mode, and it is one function from ent_islink; the
+# matching read-side rule would refuse a member whose mode says fifo,
+# socket or device.  It deliberately does not, and these four say so: a
+# member's mode cannot make a file appear anywhere, it only decides
+# permission bits, so there is nothing for a refusal to prevent.  unzip
+# reads them the same way, extracting all four as ordinary files, and it is
+# the authority for that rather than the argument above.
+#
+# `nomode` is the case that would have made such a rule expensive: zipfile
+# leaves external_attr at 0 for a bare ZipInfo, so most of the forges in
+# this suite carry no mode at all and S_IFMT reads as 0 on every one of
+# them.
+python3 "$ORACLE" craft modes-ok "$TMP/mal/modes.zip" >/dev/null
+"$ZIPC" -Tvf "$TMP/mal/modes.zip" >"$TMP/mal/modes.out" 2>"$TMP/mal/modes.err"
+eq "modes: a member with no mode, a fifo's or a socket's is accepted, exit 0" \
+	"$?" 0
+eq "modes: ... and all four are tested" \
+	"$(awk -F'\t' '{print $1}' "$TMP/mal/modes.out" | tr '\n' ' ')" \
+	"nomode regular fifo socket "
+assert "modes: unzip -t accepts them" unzip -tqq "$TMP/mal/modes.zip"
+mkdir -p "$TMP/mal/mx"
+(cd "$TMP/mal/mx" && unzip -qq "$TMP/mal/modes.zip")
+eq "modes: ... and unzip extracts all four as ordinary files" \
+	"$(find "$TMP/mal/mx" -type f | wc -l) $(find "$TMP/mal/mx" ! -type f \
+		-mindepth 1 | wc -l)" "4 0"
+
 # --------------------------------------------------------------------- #
 # 7. truncation: every prefix of a real archive                         #
 # --------------------------------------------------------------------- #
@@ -1168,7 +1196,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 233
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 237
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1217,8 +1245,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# if it had existed then.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 78 of these, and no more" \
-		"$selfpass" 78
+	eq "harness: the stand-in run passes 81 of these, and no more" \
+		"$selfpass" 81
 fi
 
 echo

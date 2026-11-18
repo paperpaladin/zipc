@@ -395,6 +395,24 @@ def craft_symlink_dos(path):
         z.writestr(zi, b'/etc/passwd')
 
 
+MODES_OK = [('nomode', 0), ('regular', 0o100644), ('fifo', 0o010777),
+            ('socket', 0o140777)]
+
+
+def craft_modes_ok(path):
+    """Four Unix-made members whose modes are not a symlink's.
+
+    `nomode` is the common case: zipfile leaves external_attr at 0 for a
+    bare ZipInfo, so most of the forges in this suite carry no mode at all
+    and a rule reading S_IFMT out of them sees 0.  The fifo and the socket
+    are the edge the symlink rule must not grow into: -c refuses to archive
+    either, by st_mode, and the read side deliberately does not, because a
+    member's mode cannot make a file appear anywhere -- it only decides
+    permission bits.  unzip extracts all four as ordinary files.
+    """
+    _raw(path, [(n, b'data\n', 0, m << 16) for n, m in MODES_OK])
+
+
 def craft_empty_name(path):
     _raw(path, [('', b'OWNED\n', 0)])
 

@@ -82,20 +82,20 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **236 passed, 0 failed**, and then `make overread`, which is
+`make test`: **240 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **78 of the 234
-assertions pass against it**. Those 78 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **81 of the 238
+assertions pass against it**. Those 81 are not reading zipc:
 
-- 53 are facts about the oracles alone. `unzip -t` accepting an archive
+- 55 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
-- 20 pass because doing nothing is indistinguishable from the right answer:
+- 21 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, the usage text not offering `-C`,
   `-t` exiting 0, the canary outside the destination going untouched. Each
   is paired with an assertion that does read zipc, and that is the one
@@ -325,6 +325,19 @@ about an archive is worse than no answer:
   because it defers every symlink to the end of the run, so `out` is not a
   directory when `out/escape` is written: the order it works in, not a
   check on the path.
+
+  The rule stops at symlinks and does not grow into `-c`'s, which refuses
+  anything that is not a regular file or a directory. A member whose mode
+  says fifo, socket or device is accepted and tested, because a mode cannot
+  make a file appear anywhere; it only decides permission bits. `unzip`
+  extracts all of those as ordinary files. The expensive case is a member
+  with no mode at all: `zipfile` leaves `external_attr` at 0 for a bare
+  `ZipInfo`, so most of the forges in this suite carry no mode and `S_IFMT`
+  reads as 0 on every one. With the rule widened to "not regular and not a
+  directory", measured, **17 assertions go red**, every one of them an
+  archive `zipfile` wrote. They were defending the edge of this rule by
+  accident and none of them said so, which is why `modes-ok` is a forge of
+  its own now.
 - Multi-disk and split archives. A nonzero disk number in the EOCD is exit
   2, naming the disk it was told it is on. `unzip` refuses the same forged
   archive.

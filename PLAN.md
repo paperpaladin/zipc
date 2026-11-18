@@ -262,6 +262,15 @@ are only ever invoked by `t/run.sh`.
       not a directory when out/escape is written and checkdir refuses it
       with exit 2. Nothing lands outside, and no path is examined to get
       there.
+      found: the rule must not travel to -c's, which refuses anything that
+      is not a regular file or a directory. A member whose mode says fifo,
+      socket or device cannot make a file appear anywhere, so the read side
+      accepts and tests one, and unzip extracts all of them as ordinary
+      files. With the read rule widened that way, measured: 17 assertions
+      go red, every one over an archive zipfile wrote, because zipfile
+      leaves external_attr at 0 for a bare ZipInfo and S_IFMT reads as 0.
+      Seventeen assertions were holding this rule's edge by accident and
+      none of them said so, which is what craft_modes_ok is for.
       remains: the resolver itself, which is the part only -x needs: the
       destination realpath, each component checked as it is created, and
       O_NOFOLLOW or equivalent so a symlink already sitting in the
