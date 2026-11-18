@@ -152,12 +152,27 @@ are only ever invoked by `t/run.sh`.
    `make test`: the same planted read of o.p[o.n] exits 0 with the rounded
    buffer and 86 with the buffer sized to the member.
    Then the rest of the file, because one fix is not a sweep. There are
-   four of these buffers: the archive (slurp), the decompression output,
-   the file -c reads each member from, and the archive being assembled with
-   its central directory. The third is measured by the write half of `make
-   overread`, planted at data.p[data.n]; the last two are trimmed on the
-   same reasoning with no planted read against them, and the Makefile says
-   so rather than implying four measurements.
+   five of these buffers: the archive (slurp), the decompression output,
+   the file -c reads each member from, the archive being assembled with
+   its central directory, and Huf.sym. The third is measured by the write
+   half of `make overread`, planted at data.p[data.n]; the next two are
+   trimmed on the same reasoning with no planted read against them, and the
+   Makefile says so rather than implying four measurements.
+   Huf.sym is the one no realloc reaches: 288 entries because that is the
+   largest a literal/length table gets, while a distance table holds 32 and
+   the code length table 19, so a read one past the last symbol of either
+   stays inside the same object. Same case as httpd's char in[8192] inside
+   a struct conn. ZIPC_HUF_EXACT gives the table its own allocation of
+   exactly the symbols in it, which is jsonc's answer, and the third case
+   of `make overread` requires the planted read to be invisible with the
+   array and a heap-buffer-overflow without it, with the exactly sized
+   build decoding to the same -Tv output.
+   found: the plant has to be on a table that does not fill the array. With
+   nsym at 288 the read is one past the end of the object and ASan reports
+   a global-buffer-overflow on fixlit with the fixed array in place, so the
+   first version of this measurement was watching the wrong thing. The
+   blind spot is the array being bigger than its contents, not where the
+   array lives.
 
 ## Non-goals
 

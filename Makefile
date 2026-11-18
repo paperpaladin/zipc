@@ -118,6 +118,66 @@ overread: zipc.c
 		echo "[overread] $$n: invisible at 64 KiB (exit $$b), heap-buffer-overflow when sized (exit $$s)"; \
 	done; exit $$rc
 
+# The fourth and fifth buffer of the same shape, and the one no realloc
+# reaches: Huf.sym is 288 entries because that is the largest a
+# literal/length table gets, while a distance table has 32 and the code
+# length table 19.  A read one past the last symbol of either stays inside
+# the same object, and ASan says nothing about a read that never leaves an
+# allocation -- the same rule as the three above, applied to a fixed member
+# rather than to a rounded-up buffer.  httpd found the identical case in a
+# char in[8192] inside a struct conn.
+#
+# ZIPC_HUF_EXACT gives the table its own allocation of exactly the symbols
+# in it, which is jsonc's answer, and these three runs are the measurement:
+#
+#   -DZIPC_PLANT_HUFREAD                     no diagnostic
+#   -DZIPC_PLANT_HUFREAD -DZIPC_HUF_EXACT    heap-buffer-overflow
+#   -DZIPC_HUF_EXACT                         exits 0, same output as ./zipc
+#
+# The plant fires only for a table that does not fill the array, which was
+# measured the other way round first: with nsym 288 the read is one past
+# the end of the object and ASan reports a global-buffer-overflow on fixlit
+# even with the fixed array in place.  That is the blind spot stated
+# exactly -- it is about the array being bigger than its contents, not
+# about where the array lives.
+	@$(SANCC) -DZIPC_PLANT_HUFREAD -o $(OVERREAD_D)/hblind zipc.c
+	@$(SANCC) -DZIPC_PLANT_HUFREAD -DZIPC_HUF_EXACT -o $(OVERREAD_D)/hseen zipc.c
+	@$(SANCC) -DZIPC_HUF_EXACT -o $(OVERREAD_D)/hclean zipc.c
+	@set -e; rc=0; a='-Tvf $(OVERREAD_D)/over.zip'; \
+	$(SANOPT) $(OVERREAD_D)/hblind $$a \
+		>/dev/null 2>$(OVERREAD_D)/huf-blind.err && b=0 || b=$$?; \
+	$(SANOPT) $(OVERREAD_D)/hseen $$a \
+		>/dev/null 2>$(OVERREAD_D)/huf-seen.err && s=0 || s=$$?; \
+	$(SANOPT) $(OVERREAD_D)/hclean $$a \
+		>$(OVERREAD_D)/huf-clean.out 2>$(OVERREAD_D)/huf-clean.err && c=0 || c=$$?; \
+	./zipc $$a >$(OVERREAD_D)/huf-ref.out 2>/dev/null; \
+	if [ $$c -ne 0 ]; then \
+		echo "FAIL [overread] huf: the exactly sized table does not decode"; \
+		echo "     cleanly (exit $$c), so the exit below says nothing about"; \
+		echo "     the planted read:"; \
+		sed -n 1,4p $(OVERREAD_D)/huf-clean.err; rc=1; \
+	elif ! cmp -s $(OVERREAD_D)/huf-clean.out $(OVERREAD_D)/huf-ref.out; then \
+		echo "FAIL [overread] huf: the exactly sized table decodes to"; \
+		echo "     something else than the fixed array does, so one of the"; \
+		echo "     two builds is wrong and the exits below grade a bug:"; \
+		diff -u $(OVERREAD_D)/huf-ref.out $(OVERREAD_D)/huf-clean.out | sed -n 1,6p; \
+		rc=1; \
+	elif [ $$b -eq 86 ]; then \
+		echo "FAIL [overread] huf: the sanitizer saw the read in the"; \
+		echo "     288-entry array too (exit $$b). Either the plant has moved"; \
+		echo "     to a table that fills it, or ASan has started reporting"; \
+		echo "     reads that stay inside an object, which would be news."; \
+		rc=1; \
+	elif [ $$s -ne 86 ]; then \
+		echo "FAIL [overread] huf: the read one past the last symbol is"; \
+		echo "     invisible with the table sized to it as well (exit $$s)."; \
+		echo "     Every ASan result about the Huffman tables is then worth"; \
+		echo "     less than it looks. Expected a heap-buffer-overflow; got:"; \
+		sed -n 1,4p $(OVERREAD_D)/huf-seen.err; rc=1; \
+	else \
+		echo "[overread] huf: invisible in the 288-entry array (exit $$b), heap-buffer-overflow when sized (exit $$s)"; \
+	fi; exit $$rc
+
 clean:
 	rm -f zipc zipc-asan
 	rm -rf t/tmp* .scratch

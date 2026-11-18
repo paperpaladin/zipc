@@ -31,7 +31,7 @@
 static const char *prog = "zipc";
 static int failures;		/* something was refused or skipped: exit 1 */
 
-#ifdef ZIPC_PLANT_OVERREAD
+#if defined(ZIPC_PLANT_OVERREAD) || defined(ZIPC_PLANT_HUFREAD)
 static volatile uint8_t plant_sink;
 #endif
 
@@ -268,7 +268,28 @@ static int rbits(Br *b, int need, uint32_t *out)
 
 /* Canonical Huffman as counts-plus-sorted-symbols.  Decoding walks one bit at
  * a time instead of using a lookup table: ~15 lines, no table build. */
-typedef struct { uint16_t count[16]; uint16_t sym[288]; } Huf;
+/* A Huffman table.  sym is 288 entries because that is the largest a
+ * literal/length table gets; a distance table has at most 32 and the code
+ * length table 19, so for those two the array is eight to fifteen times
+ * bigger than what goes in it.  That is the fifth buffer in this file of
+ * the shape the Makefile's overread target is about, and the only one no
+ * realloc reaches: a read one past the last symbol stays inside the same
+ * object, which is why the sanitizer has nothing to say about it.  ASan
+ * does not see an over-read that never leaves the allocation, whether the
+ * allocation is a doubled heap buffer, a static table or a fixed member
+ * like this.
+ *
+ * ZIPC_HUF_EXACT gives the table its own allocation of exactly the symbols
+ * in it, which is jsonc's answer to the same problem, and `make overread`
+ * runs the planted read both ways. */
+typedef struct {
+	uint16_t count[16];
+#ifdef ZIPC_HUF_EXACT
+	uint16_t *sym;
+#else
+	uint16_t sym[288];
+#endif
+} Huf;
 
 /* Returns <0 on over-subscription, 0 complete, >0 slack (incomplete tree). */
 static int hbuild(Huf *h, const uint8_t *len, int n)
@@ -289,9 +310,33 @@ static int hbuild(Huf *h, const uint8_t *len, int n)
 	off[1] = 0;
 	for (int l = 1; l < 15; l++)
 		off[l + 1] = off[l] + h->count[l];
+	int nsym = 0;
+	for (int l = 1; l < 16; l++)
+		nsym += h->count[l];
+#ifdef ZIPC_HUF_EXACT
+	free(h->sym);
+	h->sym = xmalloc((nsym ? (size_t)nsym : 1) * sizeof *h->sym);
+#endif
 	for (int i = 0; i < n; i++)
 		if (len[i])
 			h->sym[off[len[i]]++] = (uint16_t)i;
+#ifdef ZIPC_PLANT_HUFREAD
+	/* The third planted read.  hdec() is the consumer and indexes sym by
+	 * what it decoded, so this sits where the table is finished rather
+	 * than inside the bit loop.
+	 *
+	 * Only for a table that does not fill the array, which is the whole
+	 * point and was measured the other way round first: a literal/length
+	 * table has all 288 symbols, so sym[288] is one past the end of the
+	 * object and ASan reports a global-buffer-overflow on fixlit with the
+	 * fixed array still in place.  The blind spot is the distance table's
+	 * 32 and the code length table's 19, where sym[nsym] is hundreds of
+	 * bytes inside the same array.  `make overread` requires the read to
+	 * be invisible there and a heap-buffer-overflow under
+	 * ZIPC_HUF_EXACT. */
+	if (nsym && nsym < 288)
+		plant_sink = (uint8_t)h->sym[nsym];
+#endif
 	return left;
 }
 
@@ -363,7 +408,7 @@ static const char *inflate_raw(Br *b, Buf *o)
 			bwrite(o, b->p + b->i, len);
 			b->i += len;
 		} else {
-			Huf dynl, dynd;
+			Huf dynl = { 0 }, dynd = { 0 };
 			const Huf *lt = &fixlit, *dt = &fixdist;
 
 			if (type == 2) {
@@ -382,7 +427,7 @@ static const char *inflate_raw(Br *b, Buf *o)
 						return "truncated: code lengths";
 					cl[clord[i]] = (uint8_t)v;
 				}
-				Huf clh;
+				Huf clh = { 0 };
 				if (hbuild(&clh, cl, 19) < 0)
 					return "over-subscribed code-length tree";
 

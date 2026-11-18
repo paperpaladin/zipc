@@ -126,7 +126,7 @@ below). Moving it 3 bytes survives, and is equivalent: the record is 22
 bytes long, so a scan starting that far in still reads only inside the
 file.
 
-That realloc did not travel, and the file has four of these buffers. `-T`
+That realloc did not travel, and the file has five of these buffers. `-T`
 decompresses every member into one and `-c` reads each file being archived
 into another, both grown by `bneed()`, which rounds the capacity up to the
 next power of two from 64 KiB. So a 4000-byte member sat in 64 KiB of
@@ -155,6 +155,31 @@ directory, are trimmed on the same reasoning and have no planted read
 against them. They hold bytes zipc produced rather than bytes somebody else
 chose, which makes them the least interesting of the four, and this says so
 rather than implying all four were measured.
+
+There is a fifth, and it is the one no `realloc` reaches. `Huf.sym` is 288
+entries because that is the largest a literal/length table gets, while a
+distance table has 32 symbols in it and the code length table 19, so for
+those two the array is eight to fifteen times bigger than its contents. A
+read one past the last symbol stays inside the same object, which is the
+same rule as the three above applied to a fixed member rather than to a
+rounded-up buffer: `httpd` found the identical case in a `char in[8192]`
+inside a `struct conn`. `ZIPC_HUF_EXACT` gives the table its own allocation
+of exactly the symbols in it, which is `jsonc`'s answer, and `make
+overread` runs a read at `sym[nsym]` under both:
+
+- the 288-entry array: no diagnostic, exit 0
+- `ZIPC_HUF_EXACT`: `heap-buffer-overflow`, exit 86
+- no plant, exactly sized: decodes the archive to the same `-Tv` output the
+  default build produces, exit 0
+
+The plant fires only for a table that does not fill the array, and that was
+measured the other way round first: with `nsym` at 288 the read is one past
+the end of the object and ASan reports a `global-buffer-overflow` on
+`fixlit` with the fixed array still in place. So the blind spot is the
+array being bigger than its contents, not where the array lives. Nothing in
+zipc reads past a Huffman table today either, so this is a blind spot and
+not a live bug, and with the sizing reverted the target says the read is
+invisible both ways, which is how it was watched going red.
 
 ## Where the oracles are wrong
 
