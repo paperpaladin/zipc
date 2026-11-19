@@ -83,7 +83,7 @@ needs `-x`.
 
 Of the oracles, both directions of the `unzip`/`zipinfo` and `zipfile`
 differentials are wired up for STORE. The malicious-archive sweep covers
-all fourteen forges, by name and by mode, and the truncation sweep covers
+all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 both are item 17 and both still want the `-x` leg.
 
@@ -393,6 +393,13 @@ are only ever invoked by `t/run.sh`.
       -t and -T under timeout. Every one exits 2, none on a signal, none
       hanging, and unzip -t refuses all 323 prefixes as well. Watched red by
       making a missing EOCD exit 0: 602 of the 646.
+      also done: the drive rule's two directions. It refuses a single
+      letter and a colon with no backslash after it as well, so a:b.txt is
+      refused on purpose, which costs a legal Unix filename; unzip extracts
+      that one verbatim and both sides are asserted. craft_colon_ok is the
+      accept half, 12:30.log and ab:cd.txt, graded by unzip extracting them
+      under their own names. Measured with the rule widened to refuse every
+      colon: 240 passed, 0 failed before these went in.
       also done: the accept direction. The sweep proved only that zipc
       refuses, which accepts any amount of over-refusal: with the ".."
       rule loosened from a component that IS ".." to one that CONTAINS it,
@@ -468,7 +475,7 @@ are only ever invoked by `t/run.sh`.
       by true.
       also done: the two symlink forges, in section 6c. Both have safe
       NAMES, so the name rule cannot touch either, and the refusal is on
-      the member's mode; see the resolver item. So all fourteen forges are
+      the member's mode; see the resolver item. So all eighteen forges are
       called now.
       remaining: the -x leg of it (there is no -x yet).
 - [ ] README

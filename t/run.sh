@@ -779,6 +779,7 @@ for case in 'escape:a ".." component' \
 	    'backslash:a ".." component' \
 	    'backslash-mixed:a ".." component' \
 	    'drive:a drive letter' \
+	    'drive-bare:a drive letter' \
 	    'dotdot-only:a ".." component'; do
 	tag=${case%%:*}; want=${case#*:}
 	python3 "$ORACLE" craft "$tag" "$TMP/mal/$tag.zip" >/dev/null
@@ -852,6 +853,25 @@ assert "malicious: unzip -t accepts it as well" unzip -tqq "$TMP/mal/ok.zip"
 #
 # Info-ZIP is the authority for calling them safe: `unzip` extracts all six
 # under their own names, with none of the rewriting it does to `../escape`.
+# The same for the drive rule, which refuses a single letter and a colon
+# whether or not a backslash follows.  `a:b.txt` is one legal filename here
+# and "b.txt on drive A" on Windows, so drive-bare above is refused on
+# purpose and unzip on Unix extracts it; without these two the rule could
+# be "refuse every colon", and a colon is an ordinary character in a Unix
+# filename.
+colons=$(printf '%s\n' 12:30.log ab:cd.txt)
+python3 "$ORACLE" craft colon-ok "$TMP/mal/colon.zip" >/dev/null
+"$ZIPC" -Tvf "$TMP/mal/colon.zip" >"$TMP/mal/colon.out" 2>"$TMP/mal/colon.err"
+eq "malicious: a colon that is not a drive letter is accepted, exit 0" "$?" 0
+eq "malicious: ... and both names are tested" \
+	"$(awk -F'\t' '{print $1}' "$TMP/mal/colon.out" | LC_ALL=C sort)" "$colons"
+assert "malicious: unzip -t accepts the colon names" unzip -tqq "$TMP/mal/colon.zip"
+mkdir -p "$TMP/mal/colon-out"
+(cd "$TMP/mal/colon-out" && unzip -qq "$TMP/mal/colon.zip")
+eq "malicious: ... and unzip extracts them under those names" \
+	"$(cd "$TMP/mal/colon-out" && find . -type f | sed 's|^\./||' |
+		LC_ALL=C sort)" "$colons"
+
 dots=$(printf '%s\n' ... ..a/b ..x a..b a/..b/c x..)
 python3 "$ORACLE" craft dots-ok "$TMP/mal/dots.zip" >/dev/null
 "$ZIPC" -Tvf "$TMP/mal/dots.zip" >"$TMP/mal/dots.out" 2>"$TMP/mal/dots.err"
@@ -1196,7 +1216,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 237
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 245
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1245,8 +1265,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# if it had existed then.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 81 of these, and no more" \
-		"$selfpass" 81
+	eq "harness: the stand-in run passes 85 of these, and no more" \
+		"$selfpass" 85
 fi
 
 echo

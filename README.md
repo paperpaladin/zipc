@@ -82,20 +82,20 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **240 passed, 0 failed**, and then `make overread`, which is
+`make test`: **248 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **81 of the 238
-assertions pass against it**. Those 81 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **85 of the 246
+assertions pass against it**. Those 85 are not reading zipc:
 
-- 55 are facts about the oracles alone. `unzip -t` accepting an archive
+- 58 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
-- 21 pass because doing nothing is indistinguishable from the right answer:
+- 22 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, the usage text not offering `-C`,
   `-t` exiting 0, the canary outside the destination going untouched. Each
   is paired with an assertion that does read zipc, and that is the one
@@ -285,6 +285,17 @@ one legal filename here and three components climbing out on Windows. A
 backslash that does not escape, `weird\name.txt`, is accepted and tested,
 which is what stops the rule becoming "refuse every backslash".
 
+The drive rule bites a single letter and a colon whether or not a backslash
+follows, so `a:b.txt` is refused too. That is deliberate and it costs
+something: `a:b.txt` is one legal filename here, and on Windows it is
+`b.txt` on drive A, wherever that drive happens to be sitting, which is
+outside the destination as surely as `..` is. `unzip` on Unix extracts it
+verbatim, so the divergence is asserted in both directions. Colons that are
+not in drive position are accepted and tested, `12:30.log` and `ab:cd.txt`,
+and `unzip` extracts those under their own names: without them the rule
+could be "refuse every colon", and with it widened that way, measured, the
+suite before this was **240 passed, 0 failed**.
+
 Six names that contain `..` and escape nothing are accepted and tested as
 well: `a..b`, `..x`, `x..`, `...`, `..a/b` and `a/..b/c`. `unzip` extracts
 all six under their own names, so Info-ZIP is the authority for calling
@@ -315,7 +326,7 @@ which is the half that matters, but it gets there by rewriting the name:
 the behaviour invariant 1 rules out here, since the file written then has a
 different name from the one the listing showed.
 
-All fourteen forged archives are covered now. `symlink` and `symlink-dir`,
+All eighteen forged archives are covered now. `symlink` and `symlink-dir`,
 the two-member attack where a symlink out of the destination is followed by
 a member written through it, have perfectly safe names, so no name rule can
 reach either: both are refused on the member's mode instead, which is the

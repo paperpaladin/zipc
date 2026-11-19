@@ -337,6 +337,26 @@ def craft_drive(path):
     _raw(path, [('C:\\escape', b'OWNED\n', 0)])
 
 
+def craft_drive_bare(path):
+    """A drive letter with no backslash after it.  `a:b.txt` is one legal
+    filename on Unix and "b.txt on drive A, wherever that drive is sitting"
+    on Windows, which is outside the destination as surely as `..` is.
+    unzip on Unix extracts it verbatim, so this is a deliberate
+    over-refusal and the suite says which way each side goes."""
+    _raw(path, [('a:b.txt', b'OWNED\n', 0)])
+
+
+COLONS_OK = ['12:30.log', 'ab:cd.txt']
+
+
+def craft_colon_ok(path):
+    """Colons that are not in drive position.  Without these the drive rule
+    could be "refuse every colon", which is safe and wrong: a colon is an
+    ordinary character in a Unix filename, and a timestamp in a name is the
+    obvious way to meet one."""
+    _raw(path, [(n, b'fine\n', 0) for n in COLONS_OK])
+
+
 def craft_backslash_ok(path):
     """A backslash that does NOT escape.  Refusing this one too would be
     safe but wrong, and without it the backslash rule could be "reject every
