@@ -391,8 +391,11 @@ cannot be followed. That last one is the only part of invariant 2 still
 open and it needs `-x`. The
 truncation sweep covers two shapes. Every byte offset of a 323-byte
 archive, 646 cuts, and the 161 structural boundaries of the 6 MB write
-corpus, 644 runs, each fed to `-t` and `-T` under a timeout and required to
-exit 2 with no signal and no hang, which they do, as does `unzip -t`.
+corpus, 644 runs, each fed to `-t` and `-T` under a timeout. The 490 that
+are a cut, or a splice below the directory, must exit 2 with no signal and
+no hang, which they do, as does `unzip -t`; the other 154 are the splices
+at or above the directory, where the file can be sound, and they are the
+paragraph after next.
 
 That both sweeps ran used to be two floors, `trruns -ge 600` over 646 runs
 and `bn -ge 100` over 161 offsets. A count with slack in it is somewhere a
