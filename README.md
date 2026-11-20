@@ -82,20 +82,20 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **248 passed, 0 failed**, and then `make overread`, which is
+`make test`: **253 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **85 of the 246
-assertions pass against it**. Those 85 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **88 of the 251
+assertions pass against it**. Those 88 are not reading zipc:
 
-- 58 are facts about the oracles alone. `unzip -t` accepting an archive
+- 60 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
-- 22 pass because doing nothing is indistinguishable from the right answer:
+- 23 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, the usage text not offering `-C`,
   `-t` exiting 0, the canary outside the destination going untouched. Each
   is paired with an assertion that does read zipc, and that is the one

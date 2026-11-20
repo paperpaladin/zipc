@@ -300,6 +300,18 @@ are only ever invoked by `t/run.sh`.
       member declaring more than 8 MiB, which closes invariant 3.
       found: craft_bomb_declared asked for 8 << 30 in a 32-bit field, so it
       had never produced an archive. Nothing called it.
+      found: craft_bomb_lying, the other direction of a lying size field,
+      was uncalled too, so the output limit was claimed here and exercised
+      by nothing. It works: a member declaring 1 KiB with 4 MiB of zeros
+      behind it is refused mid-inflate, exit 1. Both oracles object to this
+      one, unlike the three above, and by the other route: unzip inflates
+      all 4 MiB and reports a bad CRC with exit 2, and zipfile's testzip
+      names the member. So the exit status cannot tell stopping at 1024
+      bytes from inflating four megabytes and then checking the CRC, and
+      the refusal message is what pins it. With o->limit set to 0,
+      measured: zipc reports the CRC mismatch and still exits 1, the two
+      message assertions go red, and the suite before this commit was 248
+      passed, 0 failed.
       found: neither oracle objects to either bomb. unzip -t exits 0 on a
       member declaring 3 GiB and inflating to sixteen bytes, and zipfile's
       testzip returns None, so the declared uncompressed size is checked

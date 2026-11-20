@@ -456,6 +456,35 @@ assert "caps: ... naming the whole-archive cap" \
 assert "caps: unzip -t accepts that one too (known divergence)" \
 	unzip -t "$TMP/bt.zip"
 
+# The other direction of a lying size field, which the declared-size caps
+# cannot see: a small declared size and a 4 MiB stream behind it.  The caps
+# wave it through, and the output limit handed to the decompressor is what
+# has to stop it, mid-inflate.
+#
+# craft_bomb_lying had been sitting in t/oracle.py uncalled since it was
+# written, like craft_bomb_declared and craft_crc_bad before it, so the
+# limit was claimed in PLAN.md and exercised by nothing.  It works.
+#
+# Both oracles object to this one, which the three bombs above are
+# divergences about, and they get there the other way round: unzip inflates
+# all 4 MiB and reports a bad CRC, exit 2, and zipfile's testzip names the
+# member.  So the exit status alone does not distinguish stopping at 1024
+# bytes from inflating four megabytes and then checking the CRC, and the
+# message is what pins it.  With the limit removed that is exactly what
+# zipc would do, and it would still exit 1.
+python3 "$ORACLE" craft bomb-lying "$TMP/bl.zip" >/dev/null
+"$ZIPC" -Tf "$TMP/bl.zip" >/dev/null 2>"$TMP/bl.err"
+eq "caps: a member declaring 1 KiB with 4 MiB behind it exits 1" "$?" 1
+assert "caps: ... stopped by the output limit, not by the CRC afterwards" \
+	grep -q 'REFUSING: decompressed output exceeds its declared size' \
+		"$TMP/bl.err"
+refute "caps: ... and nothing about a CRC, which would mean it inflated it all" \
+	grep -q 'CRC' "$TMP/bl.err"
+unzip -tqq "$TMP/bl.zip" >/dev/null 2>&1
+eq "caps: unzip inflates all of it and reports a bad CRC, exit 2" "$?" 2
+eq "caps: zipfile testzip names the member too" \
+	"$(python3 "$ORACLE" testzip "$TMP/bl.zip")" "BAD liar"
+
 # The expansion ratio, which is the cap the other two cannot stand in for:
 # 64 MiB of real zeros, declared honestly, under the per-member cap and under
 # the whole-archive cap, and it inflates to 64 MiB of zeros if you let it.
@@ -1216,7 +1245,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 245
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 250
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1265,8 +1294,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# if it had existed then.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 85 of these, and no more" \
-		"$selfpass" 85
+	eq "harness: the stand-in run passes 88 of these, and no more" \
+		"$selfpass" 88
 fi
 
 echo
