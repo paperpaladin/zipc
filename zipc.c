@@ -1121,6 +1121,130 @@ static const char *member_bytes(const Ent *t, uint64_t data, Buf *o)
 	return NULL;
 }
 
+/* ============================= extraction =============================== */
+
+/* The destination is held open as a directory fd and every component of a
+ * member name is opened relative to it with O_NOFOLLOW, so a symlink already
+ * sitting in the destination cannot be walked through.  That is the whole of
+ * the resolver: there is no path string to canonicalise, and no window
+ * between deciding a component is safe and opening it, because the kernel
+ * refuses to traverse the link rather than zipc inspecting the component and
+ * then naming it again in an open().  A lexical check plus an lstat per
+ * component answers the same question about the tree as it was a moment ago.
+ *
+ * Every name that reaches here has been through unsafe_name, so none is
+ * absolute, none has a ".." component and none carries a drive letter. What
+ * is left is the half no name can decide, and the last open piece of
+ * invariant 2. */
+static int destfd = -1;
+
+/* Create the component if it is missing, then open it without following a
+ * link.  A component that exists as a symlink fails here: the mkdirat says
+ * EEXIST and the openat refuses to traverse it.  Same for one that exists as
+ * a file, which is ENOTDIR. */
+static int descend(int dfd, const char *comp, const char *name)
+{
+	if (mkdirat(dfd, comp, 0777) < 0 && errno != EEXIST) {
+		warn_("%s: %s: %s", name, comp, strerror(errno));
+		failures++;
+		return -1;
+	}
+	int fd = openat(dfd, comp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+	if (fd < 0) {
+		if (errno == ELOOP || errno == ENOTDIR)
+			refuse(name, "a symlink or a file is already in the "
+			       "destination where a directory has to be");
+		else {
+			warn_("%s: %s: %s", name, comp, strerror(errno));
+			failures++;
+		}
+	}
+	return fd;
+}
+
+static int write_all(int fd, const uint8_t *p, size_t n)
+{
+	while (n) {
+		ssize_t w = write(fd, p, n);
+		if (w < 0) {
+			if (errno == EINTR)
+				continue;
+			return 0;
+		}
+		p += w;
+		n -= (size_t)w;
+	}
+	return 1;
+}
+
+/* Writes one member under the destination.  o holds its decompressed bytes,
+ * already CRC-checked by the caller; a directory member has none. */
+static void extract_one(const Ent *t, const Buf *o)
+{
+	char *buf = xmalloc(strlen(t->name) + 1);
+	strcpy(buf, t->name);
+	size_t n = strlen(buf);
+	while (n && buf[n - 1] == '/')
+		buf[--n] = '\0';
+	if (!n) {		/* a name of nothing but slashes */
+		refuse(t->name, "an absolute path");
+		free(buf);
+		return;
+	}
+
+	int dfd = dup(destfd);
+	char *leaf = buf;
+	for (;;) {
+		char *sl = strchr(leaf, '/');
+		if (!sl && !t->isdir)
+			break;		/* leaf is the file to create */
+		if (sl)
+			*sl = '\0';
+		int nfd = descend(dfd, leaf, t->name);
+		close(dfd);
+		dfd = nfd;
+		if (nfd < 0)
+			break;
+		if (!sl) {
+			leaf = NULL;	/* a directory member: done */
+			break;
+		}
+		leaf = sl + 1;
+	}
+
+	if (dfd >= 0 && leaf) {
+		/* Non-goal: ownership, and any permission bit outside the
+		 * 0777 set.  The mode is honoured only for a Unix-made entry,
+		 * for the same reason ent_islink() is gated on the host byte:
+		 * elsewhere those sixteen bits are DOS attributes and 0x20
+		 * would become 0040. */
+		unsigned perm = 0666;
+		if ((t->madeby >> 8) == 3 && ((t->extattr >> 16) & 0777))
+			perm = (t->extattr >> 16) & 0777;
+		/* O_EXCL, not truncate: whatever is already there under this
+		 * name is not something this archive said anything about, and
+		 * it may be a symlink out of the destination.  O_NOFOLLOW as
+		 * well, so the refusal does not depend on O_EXCL alone. */
+		int fd = openat(dfd, leaf,
+				O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, perm);
+		if (fd < 0 && (errno == EEXIST || errno == ELOOP))
+			refuse(t->name, "something is already in the "
+			       "destination under that name");
+		else if (fd < 0) {
+			warn_("%s: %s", t->name, strerror(errno));
+			failures++;
+		} else {
+			if (!write_all(fd, o->p, o->n))
+				die("write failed");
+			if (close(fd) < 0)
+				die("write failed");
+		}
+	}
+	if (dfd >= 0)
+		close(dfd);
+	free(buf);
+}
+
 /* ============================== writing ================================= */
 
 /* The write side builds the whole archive in memory and writes it once, for
@@ -1535,22 +1659,24 @@ static char *top_name(const char *path)
  * and did nothing. A usage message is a promise about the binary it ships
  * with, not about the plan. */
 static const char USAGE[] =
-    "usage: zipc -c0 [-f ARCHIVE] PATH... | zipc -t|-T [-v] [-f ARCHIVE]\n"
+    "usage: zipc -c0 [-f ARCHIVE] PATH... |\n"
+    "       zipc -t|-T|-x [-v] [-f ARCHIVE] [-C DIR]\n"
     "  -c  create an archive of PATH..., directories recursed in sorted order\n"
     "  -0  store, do not deflate; required by -c until the deflater exists\n"
     "  -t  list the central directory; -tv long-form\n"
     "  -T  test: decompress every member and check its CRC-32, write nothing\n"
+    "  -x  extract into -C DIR, or the current directory\n"
+    "  -C  where -x writes; created if it is missing\n"
     "  -f  archive file; '-' or omitted means stdin for -t/-T, stdout for -c\n"
     "not implemented yet, and refused rather than ignored:\n"
-    "  deflating (-c without -0)    -x  extract        -C DIR  extract into DIR\n"
-    "  -D  data descriptors         -Z  force Zip64\n"
+    "  deflating (-c without -0)    -D  data descriptors     -Z  force Zip64\n"
     "exit 0 on success, 1 if a member was refused or skipped, 2 if the\n"
     "archive is not parseable, 3 if the mode asked for is not implemented.\n";
 
 int main(int argc, char **argv)
 {
 	int mode = 0, verbose = 0, store = 0;
-	const char *arcname = NULL;
+	const char *arcname = NULL, *destdir = NULL;
 
 	crcinit();
 	fixinit();
@@ -1579,6 +1705,15 @@ int main(int argc, char **argv)
 					bad("-f needs an argument");
 				s = "";
 				break;
+			case 'C':
+				if (s[1])
+					destdir = s + 1;
+				else if (++i < argc)
+					destdir = argv[i];
+				else
+					bad("-C needs an argument");
+				s = "";
+				break;
 			default:
 				fputs(USAGE, stderr);
 				return 2;
@@ -1595,18 +1730,11 @@ int main(int argc, char **argv)
 		return 2;
 	}
 
-	/* -x parses but is not written yet, and everything below this point
-	 * reads an archive, so -x used to read the archive, build the central
-	 * directory, match neither branch below, and return 0 -- extracting
-	 * nothing and reporting success, which a caller in a script cannot
-	 * tell from having extracted everything.  Exit 3 says "not
-	 * implemented" in a way that is not a diagnostic about the input, the
-	 * same separation xmlc needed. */
-	if (mode == 'x') {
-		fprintf(stderr, "zipc: -x is not implemented yet"
-		        " (PLAN item 05, stored extraction)\n");
-		return 3;
-	}
+	/* -C names where -x writes and has nothing to say about listing one or
+	 * about -c's input paths, so it is an error on the other three modes
+	 * rather than a no-op, the same as -0 on a read mode. */
+	if (destdir && mode != 'x')
+		bad("-C only means anything with -x");
 	if (mode == 'c') {
 		/* The contract says -c deflates and falls back to STORE per
 		 * member.  Only the STORE half is written, so -c without -0
@@ -1638,16 +1766,35 @@ int main(int argc, char **argv)
 	Ent *v = read_cd(&e);
 	if (mode == 't') {
 		list(&e, v, verbose);
-	} else if (mode == 'T') {
+	} else if (mode == 'T' || mode == 'x') {
+		if (mode == 'x') {
+			/* unzip -d creates the destination, so this does too.
+			 * Opened once and held: every member is written
+			 * relative to this fd and never by a path from the
+			 * root, so the destination cannot be swapped under
+			 * us between members either. */
+			const char *d = destdir ? destdir : ".";
+			if (destdir && mkdir(destdir, 0777) < 0 &&
+			    errno != EEXIST)
+				bad("%s: %s", destdir, strerror(errno));
+			destfd = open(d, O_RDONLY | O_DIRECTORY);
+			if (destfd < 0)
+				bad("%s: %s", d, strerror(errno));
+		}
 		check_caps(&e, v);
 		Buf o = { 0 };
 		for (uint64_t k = 0; k < e.nent; k++) {
 			/* Before the local header is even looked at, and
 			 * before the isdir skip: a hostile directory name is
 			 * a hostile name.  -t still lists these, because
-			 * refusing to LIST an archive helps nobody; -T is the
-			 * mode that would decompress them, and -x will be the
-			 * mode that writes them. */
+			 * refusing to LIST an archive helps nobody.
+			 *
+			 * -T and -x share this loop so the name rule, the
+			 * symlink refusal and the caps cannot hold for one
+			 * mode and not the other.  Four of the defects
+			 * PLAN.md records are a fix that did not travel one
+			 * function; two modes each with a copy of this is
+			 * the same shape waiting to happen.  */
 			const char *bad_nm = unsafe_name(v[k].name);
 			if (bad_nm) {
 				refuse(v[k].name, bad_nm);
@@ -1660,8 +1807,11 @@ int main(int argc, char **argv)
 			uint64_t off = member_data(&v[k]);
 			if (off == UINT64_MAX)
 				continue;
-			if (v[k].isdir)
+			if (v[k].isdir) {
+				if (mode == 'x')
+					extract_one(&v[k], NULL);
 				continue;
+			}
 			const char *why = member_bytes(&v[k], off, &o);
 			if (why) {
 				warn_("%s: %s", v[k].name, why);
@@ -1685,6 +1835,13 @@ int main(int argc, char **argv)
 				failures++;
 				continue;
 			}
+			/* The write happens after the CRC check, so a member
+			 * whose bytes do not match its own directory entry
+			 * leaves nothing on disk.  unzip writes the file and
+			 * then reports the bad CRC, which the harness asserts
+			 * as a divergence. */
+			if (mode == 'x')
+				extract_one(&v[k], &o);
 			if (verbose)
 				printf("%s\t%08x\t%zu\n", v[k].name, got, o.n);
 		}

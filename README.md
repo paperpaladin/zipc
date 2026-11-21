@@ -5,11 +5,13 @@ No libraries, no shelling out.
 
 ```
 zipc -c0 [-f ARCHIVE] PATH...   write an archive of PATH..., stored
-zipc -t|-T [-v] [-f ARCHIVE]
+zipc -t|-T|-x [-v] [-f ARCHIVE] [-C DIR]
   -c  create; directories are recursed in sorted order
   -0  store, do not deflate; -c requires it until the deflater exists
   -t  list the central directory; -tv long-form
   -T  test: decompress every member and check its CRC-32, write nothing
+  -x  extract into -C DIR, or the current directory
+  -C  where -x writes; created if it is missing, one level as `unzip -d` is
   -f  archive file; '-' or omitted means stdin for -t/-T, stdout for -c
 ```
 
@@ -23,9 +25,14 @@ implemented.
   that `-c` deflates and falls back to stored per member; only the stored
   half exists, and writing a 5 MB archive where the caller asked for a 1 MB
   one is a wrong answer, not a slow one.
-- **Extracting.** `-x` and `-C DIR` exit 3. `-T` decompresses every member
-  in memory and checks its CRC, so reading is tested; nothing is written to
-  disk yet. `-x` used to read the archive, extract nothing, and exit 0.
+- **Extracting.** `-x` works now, so this bullet is about what it will not
+  do. A member already present in the destination is refused rather than
+  overwritten: the leaf is created with `O_CREAT|O_EXCL`, so there is no
+  `-o`, no prompt and no second extraction into the same tree. A symlink
+  member is refused outright rather than created, which is a non-goal
+  below. Nothing but the 0777 bits of a member's mode is restored, and
+  nothing at all of its timestamps. `-x` used to read the archive, extract
+  nothing, and exit 0.
 - **Data descriptors on write** (`-D`) and **Zip64 on write** (`-Z`) exit 2.
   Both are read unconditionally. On the read side, data descriptors are
   checked against an archive zipfile wrote through a non-seekable stream,
@@ -82,28 +89,34 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **253 passed, 0 failed**, and then `make overread`, which is
+`make test`: **286 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **88 of the 251
-assertions pass against it**. Those 88 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **101 of the 284
+assertions pass against it**. Those 101 are not reading zipc:
 
-- 60 are facts about the oracles alone. `unzip -t` accepting an archive
+- 62 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
-- 23 pass because doing nothing is indistinguishable from the right answer:
-  `-c` without `-0` writing no archive, the usage text not offering `-C`,
-  `-t` exiting 0, the canary outside the destination going untouched. Each
+- 34 pass because doing nothing is indistinguishable from the right answer:
+  `-c` without `-0` writing no archive, `-t` exiting 0, `-x` exiting 0 over
+  each of the seven archives in section 8, the canary outside the
+  destination going untouched. Each
   is paired with an assertion that does read zipc, and that is the one
   which goes red.
 - 5 are the harness checking itself, including the assertion count.
 
 The number is pinned to a literal and goes up when an assertion stops
-reading zipc, which is the thing worth being told about. `sqlr` counted 52
+reading zipc, which is the thing worth being told about. It went 88 to 101
+with the extraction section, and the fourteenth of those was a defect
+rather than an exit status: the member count the extraction diff is guarded
+by came from `unzip -Z1` over an archive zipc had written, so with no
+archive there both sides were 0 and the comparison beside it was a `diff
+-r` of two empty directories. `sqlr` counted 52
 of its 194 "agreements with SQLite" without ever invoking the program under
 test; they were preconditions on the oracle, and nothing said so.
 
@@ -331,8 +344,9 @@ the two-member attack where a symlink out of the destination is followed by
 a member written through it, have perfectly safe names, so no name rule can
 reach either: both are refused on the member's mode instead, which is the
 bullet below. What is left of invariant 2 is a symlink already sitting in
-the destination, which only a path resolver walking real directories can
-see, and that needs `-x`.
+the destination, which only a resolver opening real directories can see.
+`-x` exists now and so does the resolver; the check that a planted symlink
+cannot be written through is the next commit.
 
 ## What it refuses, deliberately
 
@@ -384,11 +398,12 @@ otherwise.
 
 ## Still to come
 
-The deflater, extraction to disk, data descriptors and Zip64 on the write
-side, and the path resolver: a destination realpath, each component checked
-as it is created, and `O_NOFOLLOW` so a symlink already in the destination
-cannot be followed. That last one is the only part of invariant 2 still
-open and it needs `-x`. The
+The deflater, data descriptors and Zip64 on the write side. Extraction
+landed: every component of a member name is opened relative to a directory
+fd held on the destination, under `O_NOFOLLOW`, and the leaf is created
+with `O_CREAT|O_EXCL`, so a symlink in the destination is refused by the
+kernel rather than analysed. No path is canonicalised and there is no
+window between the check and the write. The
 truncation sweep covers two shapes. Every byte offset of a 323-byte
 archive, 646 cuts, and the 161 structural boundaries of the 6 MB write
 corpus, 644 runs, each fed to `-t` and `-T` under a timeout. The 490 that
@@ -429,7 +444,6 @@ neither a signal nor a hang allowed at any: zipc reads 80 of those 154 runs
 and refuses 74. `unzip` refuses 76 of the 77 with "not enough memory for
 bomb detection" and exit 4, its bomb heuristic running out of room rather
 than a judgement on the structure, so it is no oracle for them either
-way. The `-x` leg is not there, `-x` not
-existing yet. `PLAN.md` tracks the rest as numbered items.
+way. The `-x` leg of both sweeps is the next item. `PLAN.md` tracks the rest as numbered items.
 
 GPL-3.0-or-later.

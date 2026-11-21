@@ -65,11 +65,18 @@ Info-ZIP's own `zip -0` computes for the same tree. So the round trip now
 exists in both directions, which is what the rest of the write side can be
 graded against.
 
+`-x` extracts, into `-C DIR` or the current directory. Every component of a
+member name is opened relative to a directory fd held on the destination,
+with `O_NOFOLLOW` on the descent and `O_CREAT|O_EXCL` on the leaf, so there
+is no path to canonicalise and no window between deciding a component is
+safe and writing through it. Seven archives are extracted by zipc and by
+`unzip` and the two trees diffed, and the write corpus round-trips back to
+`diff -r` identical.
+
 `-c` without `-0` exits 3: the contract says it deflates with a per-member
 fallback to stored, and the deflater is not written, so storing silently
-under a flag that promises deflate is refused rather than done. `-x`, `-C`,
-`-D` and `-Z` are still not implemented, exit 3 for the mode and exit 2 for
-the flags. Writing anything that would need Zip64 (a member or an archive
+under a flag that promises deflate is refused rather than done. `-D` and
+`-Z` are still not implemented and exit 2. Writing anything that would need Zip64 (a member or an archive
 over 4 GB, or more than 65534 members) exits 3 before a byte is written
 rather than truncating a size field.
 
@@ -77,15 +84,19 @@ Invariant 3 is closed: the per-member and whole-archive declared-size caps,
 the expansion ratio with its size floor, and the decompressor's output
 limit. Invariant 2 is closed on the write side, and on the read side every
 central-directory name goes through the same rule and a symlink member is
-refused on its mode. What is left of it is a symlink already sitting in the
-destination, which only a resolver walking real directories can see, so it
-needs `-x`.
+refused on its mode. The resolver is in as well, as `openat` under
+`O_NOFOLLOW` rather than as a lexical analysis; what it still wants is the
+check that plants a symlink in the destination and watches the refusal,
+which is the next commit.
 
 Of the oracles, both directions of the `unzip`/`zipinfo` and `zipfile`
 differentials are wired up for STORE. The malicious-archive sweep covers
 all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 both are item 17 and both still want the `-x` leg.
+
+Of the 286 assertions, 101 pass against a stand-in that prints nothing and
+exits 0, which is printed beside the total on every run.
 
 ## Hard invariant
 
@@ -286,11 +297,33 @@ are only ever invoked by `t/run.sh`.
       leaves external_attr at 0 for a bare ZipInfo and S_IFMT reads as 0.
       Seventeen assertions were holding this rule's edge by accident and
       none of them said so, which is what craft_modes_ok is for.
-      remains: the resolver itself, which is the part only -x needs: the
-      destination realpath, each component checked as it is created, and
-      O_NOFOLLOW or equivalent so a symlink already sitting in the
-      destination cannot be followed. That is the last open piece of
-      invariant 2.
+      landed: -x, and the resolver with it. Not a destination realpath and
+      not a lexical check: the destination is opened once as a directory fd
+      and every component of a member name is opened relative to it with
+      O_NOFOLLOW, the leaf with O_CREAT|O_EXCL. There is nothing to
+      canonicalise and no window between deciding a component is safe and
+      opening it by name, because the kernel refuses to traverse the link
+      instead. tarx has the same choice queued as a rewrite of code that
+      already works and left its box unticked on the grounds that the two
+      designs accept and refuse the same archives, so a partial slice has
+      no observable behaviour; here there was no extraction at all, so the
+      behaviour is new and watchable in both directions.
+      checks: seven archives extracted by zipc and by unzip into separate
+      trees and diffed, with the file count joined to unzip -Z1's in one
+      assertion; the write corpus round-tripped against the tree that went
+      in, empty directory included; the 0777 bits against the ones unzip
+      restores; -C creating one missing level and refusing a missing parent,
+      which unzip -d also refuses. Watched red: dropping the last byte of
+      every member fails 8, ignoring the stored mode fails 2, and moving
+      the write above the CRC check fails 1.
+      found: the count guarding those diffs was read off `unzip -Z1`, which
+      over w.zip is a count of an archive zipc wrote. Against the stand-in
+      there was no archive, so unzip listed 0, zipc extracted 0, and both
+      the count and the diff beside it passed over two empty directories.
+      The expected count is a literal per archive now, joined to unzip's in
+      one assertion.
+      remains: the symlink already sitting in the destination. The resolver
+      refuses one, measured by hand, and nothing in the suite watches it.
 - [x] the zip bomb caps
       done: the declared-size caps are in, 1 GiB per member and 2 GiB
       over the archive, checked over the whole central directory before

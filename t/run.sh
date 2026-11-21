@@ -1186,6 +1186,115 @@ eq "truncation: all 37 local headers and the directory are among the offsets, ea
 		wc -l) $bruns" "38 $((bn * 4))"
 
 # --------------------------------------------------------------------- #
+# 8. -x: the bytes reach the disk                                       #
+# --------------------------------------------------------------------- #
+# Every member is written through a directory fd opened once on the
+# destination, with each component of the name opened relative to it under
+# O_NOFOLLOW and the leaf created with O_CREAT|O_EXCL.  Nothing here is
+# judged by zipc: each archive is extracted twice, once by zipc and once by
+# unzip, and the two trees are diffed.
+#
+# The member count is asserted before the diff because `diff -r` over two
+# empty directories is clean.  tarx had seven byte-identical interop claims
+# resting on that, and this suite has the same shape in dfne for files.
+#
+# The count each archive is expected to hold is the third argument, written
+# down here, and it is joined to what zipc wrote in one assertion.  The first
+# version took it from `unzip -Z1` alone, which is the number the archive
+# itself reports: over w.zip, which zipc writes, the stand-in run wrote no
+# archive, unzip listed 0 members, zipc extracted 0 files, and both that
+# assertion and the diff beside it passed.  Same shape as zstdf taking its
+# required-construct list from the binary under test.
+xcmp() {
+	local tag=$1 z=$2 exp=$3 n
+	rm -rf "$TMP/xa" "$TMP/xb"
+	mkdir -p "$TMP/xa" "$TMP/xb"
+	"$ZIPC" -x -C "$TMP/xa" -f "$z" >/dev/null 2>"$TMP/xa.err"
+	eq "-x: $tag extracts, exit 0" "$?" 0
+	unzip -qq -o -d "$TMP/xb" "$z" >/dev/null 2>&1
+	n=$(unzip -Z1 "$z" | grep -cv '/$')
+	eq "-x: $tag ... wrote the $exp file members unzip lists in it" \
+		"$(find "$TMP/xa" -type f | wc -l) $n" "$exp $exp"
+	assert "-x: $tag ... to the tree unzip extracted, byte for byte" \
+		diff -r "$TMP/xb" "$TMP/xa"
+}
+xcmp "zip -0" "$TMP/cd0.zip" 2
+xcmp "zip -1 deflate" "$TMP/d1.zip" 5
+xcmp "zip -9 deflate" "$TMP/d9.zip" 5
+xcmp "zipfile deflate" "$TMP/pyd.zip" 5
+xcmp "zipfile store" "$TMP/pys.zip" 5
+xcmp "zipc -c0" "$TMP/w.zip" 11
+# A data-descriptor archive, where the sizes are not in the local header:
+# the extraction takes them from the central directory, which is invariant 1.
+xcmp "zipfile data descriptors" "$TMP/dd.zip" 3
+eq "-x: the last of those said nothing on stderr" "$(cat "$TMP/xa.err")" ""
+
+# And against the input tree rather than against another extractor, which is
+# the round trip: zipc writes it, zipc reads it back.
+rm -rf "$TMP/xr"
+mkdir -p "$TMP/xr"
+"$ZIPC" -x -C "$TMP/xr" -f "$TMP/w.zip" >/dev/null 2>&1
+assert "-x: the write corpus comes back identical to what went in" \
+	diff -r "$TMP/wt" "$TMP/xr"
+eq "-x: ... including the empty directory" \
+	"$(test -d "$TMP/xr/w/emptydir" && echo yes)" yes
+
+# -C creates the destination, as unzip -d does, and -x with no -C writes
+# into the current directory.  One missing level, not a missing path: unzip
+# refuses `-d uz/deep` with exit 2 when uz does not exist, and this follows
+# it rather than being more helpful than the oracle it is graded against.
+rm -rf "$TMP/xnew"
+"$ZIPC" -x -C "$TMP/xnew" -f "$TMP/cd0.zip" >/dev/null 2>&1
+eq "-x: -C creates a destination that does not exist" "$?" 0
+eq "-x: ... and the members are in it" \
+	"$(find "$TMP/xnew" -type f | wc -l)" 2
+"$ZIPC" -x -C "$TMP/xnew2/deep" -f "$TMP/cd0.zip" >/dev/null 2>&1
+eq "-x: -C with a missing parent exits 2" "$?" 2
+refute "-x: ... unzip -d refuses that too" \
+	unzip -qq -d "$TMP/xnew3/deep" "$TMP/cd0.zip"
+rm -rf "$TMP/xcwd"
+mkdir -p "$TMP/xcwd"
+(cd "$TMP/xcwd" && "$ZIPC" -x -f "$TMP/cd0.zip") >/dev/null 2>&1
+eq "-x: with no -C it writes into the current directory" "$?" 0
+assert "-x: ... the same tree as the -C run over the same archive" \
+	diff -r "$TMP/xcwd" "$TMP/xnew"
+
+# The 0777 bits, which are the only mode bits in scope.  Graded against
+# unzip, not against my reading of APPNOTE: zip stores st_mode in the top
+# half of external_attr for a Unix-made entry, and these are the same two
+# files under both extractors.
+mkdir -p "$TMP/pm/t"
+printf '#!/bin/sh\necho hi\n' >"$TMP/pm/t/exec.sh"
+printf 'private\n' >"$TMP/pm/t/secret"
+chmod 755 "$TMP/pm/t/exec.sh"
+chmod 600 "$TMP/pm/t/secret"
+(cd "$TMP/pm" && zip -q -r ../perm.zip t)
+perms() { (cd "$1" && find t -type f | LC_ALL=C sort |
+	xargs stat -c '%n %a'); }
+rm -rf "$TMP/pmz" "$TMP/pmu"
+mkdir -p "$TMP/pmz" "$TMP/pmu"
+"$ZIPC" -x -C "$TMP/pmz" -f "$TMP/perm.zip" >/dev/null 2>&1
+unzip -qq -o -d "$TMP/pmu" "$TMP/perm.zip" >/dev/null 2>&1
+eqne "-x: the 0777 bits are the ones unzip restores" \
+	"$(perms "$TMP/pmz")" "$(perms "$TMP/pmu")"
+eq "-x: ... which for these two are 755 and 600" \
+	"$(perms "$TMP/pmz")" "$(printf 't/exec.sh 755\nt/secret 600')"
+
+# A member whose bytes do not match its own CRC-32 is not written at all.
+# The CRC is checked before the file is created, so a corrupt archive
+# leaves nothing behind.  unzip writes the file and then reports the bad
+# CRC, which is a divergence rather than a bug in either: asserted both
+# ways so that a change in ours is visible.
+rm -rf "$TMP/xcb" "$TMP/ucb"
+mkdir -p "$TMP/xcb" "$TMP/ucb"
+"$ZIPC" -x -C "$TMP/xcb" -f "$TMP/cbad.zip" >/dev/null 2>"$TMP/xcb.err"
+eq "-x: a member whose CRC does not match exits 1" "$?" 1
+eq "-x: ... and nothing was written" "$(find "$TMP/xcb" -type f | wc -l)" 0
+unzip -qq -o -d "$TMP/ucb" "$TMP/cbad.zip" >/dev/null 2>&1
+eq "-x: ... where unzip writes the file and then reports it (divergence)" \
+	"$(find "$TMP/ucb" -type f | wc -l)" 1
+
+# --------------------------------------------------------------------- #
 # The modes that are not written yet have to refuse, not pretend.
 #
 # -x used to be accepted, read the archive, match no branch, and return 0 --
@@ -1197,9 +1306,14 @@ eq "truncation: all 37 local headers and the directory are among the offsets, ea
 # stored data under a flag that promises deflate would hand the caller an
 # archive several times the size they asked for and call it success, so -c
 # without -0 is exit 3 as well.
-"$ZIPC" -x -f "$TMP/d9.zip" a >/dev/null 2>"$TMP/ni.err"
-eq "-x is not implemented and exits 3, not 0" "$?" 3
-assert "-x says which flag is missing" grep -q -- "-x is not implemented" "$TMP/ni.err"
+# -C is the one flag that now takes an argument on a read mode, and it means
+# nothing to the other three: on -t it would be read as "list into DIR".
+"$ZIPC" -C "$TMP/xa" -tf "$TMP/d9.zip" >/dev/null 2>"$TMP/dc.err"
+eq "-C on -t is an error rather than ignored" "$?" 2
+assert "-C on -t says what it is for" \
+	grep -q -- "-C only means anything with -x" "$TMP/dc.err"
+"$ZIPC" -x -C >/dev/null 2>"$TMP/dc2.err"
+eq "-C with no argument exits 2" "$?" 2
 (cd "$TMP/wt" && "$ZIPC" -c -f ../nodefl.zip w) >/dev/null 2>"$TMP/nd.err"
 eq "-c without -0 exits 3 rather than storing silently" "$?" 3
 assert "-c without -0 says the deflater is missing" \
@@ -1211,17 +1325,18 @@ eq "-c with no paths exits 2" "$?" 2
 eq "-0 on a read mode is an error, not a no-op" "$?" 2
 
 # A flag the parser does not handle must be refused, and the usage text must
-# not be advertising it. -C, -D and -Z were all listed as if they worked.
+# not be advertising it. -C, -D and -Z were all listed as if they worked; -C
+# works now and has moved into the top half of the usage text.
 # The usage line has to be there before "it does not mention -C" means
 # anything: grep finds nothing in an empty file either, so the refute below
 # passed against a program that printed no usage at all.
-for m in C D Z; do
+for m in D Z; do
 	"$ZIPC" "-$m" -tf "$TMP/d9.zip" >/dev/null 2>"$TMP/uf.err"
 	eq "-$m is refused rather than ignored" "$?" 2
 	assert "-$m prints a usage line, which does offer -t" \
-		sh -c "sed -n '1p' '$TMP/uf.err' | grep -q -- '-t'"
+		sh -c "sed -n '1,2p' '$TMP/uf.err' | grep -q -- '-t'"
 	refute "usage does not offer -$m as working" \
-		sh -c "sed -n '1p' '$TMP/uf.err' | grep -q -- '-$m'"
+		sh -c "sed -n '1,2p' '$TMP/uf.err' | grep -q -- '-$m'"
 done
 
 # -t and -T are the two that do work, and must keep working.
@@ -1245,7 +1360,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 250
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 283
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1292,10 +1407,19 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# the thing worth being told about, and the five that went from here
 	# to the fail list in the previous commit are what it would have said
 	# if it had existed then.
+	#
+	# It went 88 -> 101 with section 8.  Thirteen of the new assertions
+	# are an exit status or a silent stderr, which a program that prints
+	# nothing and exits 0 satisfies by doing nothing; each is paired with
+	# the count or the diff beside it, and those go red.  The fourteenth
+	# was a defect, and this number is what found it: the member count
+	# over w.zip came from `unzip -Z1` on an archive zipc had written, so
+	# with no archive there it was 0 = 0 and the diff was over two empty
+	# directories.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 88 of these, and no more" \
-		"$selfpass" 88
+	eq "harness: the stand-in run passes 101 of these, and no more" \
+		"$selfpass" 101
 fi
 
 echo
