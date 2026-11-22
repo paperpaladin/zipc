@@ -1295,6 +1295,123 @@ eq "-x: ... where unzip writes the file and then reports it (divergence)" \
 	"$(find "$TMP/ucb" -type f | wc -l)" 1
 
 # --------------------------------------------------------------------- #
+# 8a. a symlink already sitting in the destination                      #
+# --------------------------------------------------------------------- #
+# The last piece of invariant 2, and the only piece no member name can
+# decide: the archive is honest and the destination is not.  cd0.zip holds
+# s/a.txt and s/sub/b.txt, both perfectly safe names, and the plant is a
+# symlink in the destination at one of the components those names walk
+# through, pointing at a real directory beside the destination.
+#
+# `outside` is a directory and not a file on purpose.  A symlink to a file
+# fails the descent with ENOTDIR whatever the flags are, so it would pass
+# against a resolver that follows links; a symlink to a directory is the
+# case where following it writes a member outside the destination.
+mkdir -p "$TMP/esc/outside"
+printf 'do not touch\n' >"$TMP/esc/outside/canary"
+touch -d '2001-02-03 04:05:06' "$TMP/esc/outside/canary"
+esc_m=$(stat -c %Y "$TMP/esc/outside/canary")
+esc_a=$(stat -c %X "$TMP/esc/outside/canary")
+
+# tag:component -- the component replaced by the symlink.  Two depths,
+# because a resolver that checks only the first component of a name passes
+# the first of these and fails the second.
+for case in top:s deep:s/sub; do
+	tag=${case%%:*}; comp=${case#*:}
+	rm -rf "$TMP/esc/$tag"
+	mkdir -p "$TMP/esc/$tag/$(dirname "$comp")"
+	ln -s "$(cd "$TMP/esc" && pwd)/outside" "$TMP/esc/$tag/$comp"
+	"$ZIPC" -x -C "$TMP/esc/$tag" -f "$TMP/cd0.zip" \
+		>/dev/null 2>"$TMP/esc/$tag.err"
+	eq "resolver: a symlink at $comp in the destination is refused, exit 1" \
+		"$?" 1
+	assert "resolver: $tag ... with a REFUSING line naming the member" \
+		grep -qF "REFUSING unsafe member" "$TMP/esc/$tag.err"
+	assert "resolver: $tag ... and saying what is in the way" \
+		grep -qF "is already in the destination where a directory has to be" \
+		"$TMP/esc/$tag.err"
+	# The escape itself: following the link writes the member into
+	# outside.  Measured with O_NOFOLLOW dropped from descend(): both of
+	# these go red, the top plant putting a.txt and sub/b.txt in outside.
+	eq "resolver: $tag ... nothing was written outside the destination" \
+		"$(find "$TMP/esc/outside" -mindepth 1 | LC_ALL=C sort |
+			sed "s|.*/||" | tr '\n' ' ')" "canary "
+	eq "resolver: $tag ... and the link was not replaced by a directory" \
+		"$(test -L "$TMP/esc/$tag/$comp" && echo link)" link
+done
+eq "resolver: the file outside was not modified" \
+	"$(stat -c %Y "$TMP/esc/outside/canary")" "$esc_m"
+eq "resolver: ... and was not read either (atime)" \
+	"$(stat -c %X "$TMP/esc/outside/canary")" "$esc_a"
+# There is no oracle for this refusal, and finding that out is the reason
+# the plant points at a directory.  Info-ZIP unzip 6.00 follows it: every
+# member of cd0.zip is written through the link, into a directory beside the
+# destination, exit 0 and no diagnostic.  Measured both ways, with the link
+# target absolute and relative, same result.  unzip refuses a symlink
+# standing at a component only when it points at a FILE, where the descent
+# fails with ENOTDIR whatever the extractor intended, which is what an
+# earlier version of this check mistook for a judgement about symlinks.
+#
+# So this is the fourth divergence in this suite where the oracle is less
+# careful than zipc, and the only one where Info-ZIP writes a member outside
+# the destination it was given.
+rm -rf "$TMP/esc/uz" "$TMP/esc/uzout"
+mkdir -p "$TMP/esc/uz" "$TMP/esc/uzout"
+ln -s "$(cd "$TMP/esc" && pwd)/uzout" "$TMP/esc/uz/s"
+assert "resolver: unzip follows a symlink at s and exits 0 (known divergence)" \
+	unzip -qq -o -d "$TMP/esc/uz" "$TMP/cd0.zip"
+eq "resolver: ... writing both members outside the destination it was given" \
+	"$(find "$TMP/esc/uzout" -type f | wc -l)" 2
+eq "resolver: ... while zipc wrote nothing there" \
+	"$(find "$TMP/esc/uz" -type f | wc -l)" 0
+
+# The leaf, where the refusal comes from O_CREAT|O_EXCL rather than from
+# O_NOFOLLOW: a symlink standing where the member's own file goes, pointing
+# at the file outside.  unzip exits 0 here and is safe a third way again, by
+# unlinking the name before it creates it, so the link is replaced and the
+# file outside is untouched; that is a divergence and both halves are
+# checked.
+rm -rf "$TMP/esc/leaf"
+mkdir -p "$TMP/esc/leaf/s"
+ln -s "$(cd "$TMP/esc" && pwd)/outside/canary" "$TMP/esc/leaf/s/a.txt"
+"$ZIPC" -x -C "$TMP/esc/leaf" -f "$TMP/cd0.zip" >/dev/null 2>"$TMP/esc/leaf.err"
+eq "resolver: a symlink standing in for a member's own file is refused" "$?" 1
+assert "resolver: ... saying something is already there under that name" \
+	grep -qF "already in the destination under that name" "$TMP/esc/leaf.err"
+eq "resolver: ... the file it pointed at is unchanged" \
+	"$(cat "$TMP/esc/outside/canary")" "do not touch"
+eq "resolver: ... and the link is still a link" \
+	"$(test -L "$TMP/esc/leaf/s/a.txt" && echo link)" link
+rm -rf "$TMP/esc/leafuz"
+mkdir -p "$TMP/esc/leafuz/s"
+ln -s "$(cd "$TMP/esc" && pwd)/outside/canary" "$TMP/esc/leafuz/s/a.txt"
+assert "resolver: unzip exits 0 on that one (known divergence)" \
+	unzip -qq -o -d "$TMP/esc/leafuz" "$TMP/cd0.zip"
+refute "resolver: ... having replaced the link rather than followed it" \
+	test -L "$TMP/esc/leafuz/s/a.txt"
+eq "resolver: ... so the file outside is unchanged under unzip too" \
+	"$(cat "$TMP/esc/outside/canary")" "do not touch"
+
+# The accept direction, which the refusals above cannot provide: a
+# destination that already holds the real directories is extracted into
+# normally.  Without this the rule could be "refuse any component that
+# already exists", which is safe, useless and one word away -- the same
+# shape as the ".." rule that refused a..b and the drive rule that refused
+# every colon.
+rm -rf "$TMP/esc/ok" "$TMP/esc/okuz"
+mkdir -p "$TMP/esc/ok/s/sub" "$TMP/esc/okuz"
+ln -s "$(cd "$TMP/esc" && pwd)/outside" "$TMP/esc/ok/unrelated"
+"$ZIPC" -x -C "$TMP/esc/ok" -f "$TMP/cd0.zip" >/dev/null 2>&1
+eq "resolver: directories already in the destination are extracted into, exit 0" \
+	"$?" 0
+unzip -qq -o -d "$TMP/esc/okuz" "$TMP/cd0.zip" >/dev/null 2>&1
+rm "$TMP/esc/ok/unrelated"
+assert "resolver: ... to the same tree unzip wrote into an empty one" \
+	diff -r "$TMP/esc/okuz" "$TMP/esc/ok"
+eq "resolver: ... and a symlink no member names was left alone" \
+	"$(find "$TMP/esc/outside" -mindepth 1 | wc -l)" 1
+
+# --------------------------------------------------------------------- #
 # The modes that are not written yet have to refuse, not pretend.
 #
 # -x used to be accepted, read the archive, match no branch, and return 0 --
@@ -1360,7 +1477,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 283
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 308
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1418,8 +1535,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# directories.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 101 of these, and no more" \
-		"$selfpass" 101
+	eq "harness: the stand-in run passes 117 of these, and no more" \
+		"$selfpass" 117
 fi
 
 echo

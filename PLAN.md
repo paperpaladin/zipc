@@ -85,9 +85,11 @@ the expansion ratio with its size floor, and the decompressor's output
 limit. Invariant 2 is closed on the write side, and on the read side every
 central-directory name goes through the same rule and a symlink member is
 refused on its mode. The resolver is in as well, as `openat` under
-`O_NOFOLLOW` rather than as a lexical analysis; what it still wants is the
-check that plants a symlink in the destination and watches the refusal,
-which is the next commit.
+`O_NOFOLLOW` rather than as a lexical analysis, and a symlink planted at a
+component of a member's path or at the leaf is refused in both cases. So
+invariant 2 is closed. Info-ZIP is no oracle for that last piece: `unzip`
+6.00 follows such a link and writes every member through it, outside the
+destination, exit 0.
 
 Of the oracles, both directions of the `unzip`/`zipinfo` and `zipfile`
 differentials are wired up for STORE. The malicious-archive sweep covers
@@ -95,7 +97,7 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 both are item 17 and both still want the `-x` leg.
 
-Of the 286 assertions, 101 pass against a stand-in that prints nothing and
+Of the 311 assertions, 117 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 ## Hard invariant
@@ -262,7 +264,7 @@ are only ever invoked by `t/run.sh`.
       next commit. The box was ticked anyway. t/oracle.py's craft_crc_bad
       had been sitting unused since it was written; against it, unzip -t
       exits 2 and zipfile's testzip names the member, and zipc -T exited 0.
-- [ ] the path resolver and its refusals
+- [x] the path resolver and its refusals
       landed: the name half, shared with -c. unsafe_name now also refuses a
       backslash component that climbs out and a drive letter, both of which
       matter because an archive is carried between extractors, and -T runs
@@ -322,8 +324,34 @@ are only ever invoked by `t/run.sh`.
       the count and the diff beside it passed over two empty directories.
       The expected count is a literal per archive now, joined to unzip's in
       one assertion.
-      remains: the symlink already sitting in the destination. The resolver
-      refuses one, measured by hand, and nothing in the suite watches it.
+      landed: the symlink already sitting in the destination, watched in
+      both directions. Section 8a plants a symlink at s and at s/sub of a
+      destination cd0.zip's two members walk through, pointing at a real
+      directory beside it: both are refused with exit 1, nothing appears
+      outside, the link is still a link, and the file outside is unmodified
+      and unread by mtime and atime. The leaf case is the same plant where
+      the member's own file goes, refused by O_CREAT|O_EXCL rather than by
+      O_NOFOLLOW. The accept direction is a destination that already holds
+      the real directories, extracted into normally and diffed against what
+      unzip wrote into an empty one; without it the rule could be "refuse a
+      component that already exists".
+      Watched red: with O_NOFOLLOW dropped from descend(), 9 assertions go
+      red and the two plants put a.txt and sub/b.txt in the directory
+      outside; with the leaf opened O_CREAT|O_TRUNC instead, 4 go red and
+      the file outside is overwritten with the member's bytes.
+      found: no oracle refuses any of this, and the plant had to point at a
+      directory to find that out. Info-ZIP unzip 6.00 follows a symlink
+      standing at a path component and writes every member through it, into
+      a directory beside the destination, exit 0 and no diagnostic, with the
+      link target absolute or relative. It refuses such a component only
+      when the link points at a FILE, where the descent fails with ENOTDIR
+      for reasons that have nothing to do with symlinks; the first version
+      of this check pointed at a file, saw unzip refuse, and recorded an
+      agreement that was not there. unzip is safe at the leaf, by unlinking
+      the name before creating it, so the link is replaced rather than
+      followed. That is the only part of invariant 2 where Info-ZIP writes
+      outside the destination it was given.
+      So invariant 2 is closed on both sides.
 - [x] the zip bomb caps
       done: the declared-size caps are in, 1 GiB per member and 2 GiB
       over the archive, checked over the whole central directory before

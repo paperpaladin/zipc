@@ -89,20 +89,20 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **286 passed, 0 failed**, and then `make overread`, which is
+`make test`: **311 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **101 of the 284
-assertions pass against it**. Those 101 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **117 of the 309
+assertions pass against it**. Those 117 are not reading zipc:
 
-- 62 are facts about the oracles alone. `unzip -t` accepting an archive
+- 67 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
-- 34 pass because doing nothing is indistinguishable from the right answer:
+- 45 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
   destination going untouched. Each
@@ -344,9 +344,17 @@ the two-member attack where a symlink out of the destination is followed by
 a member written through it, have perfectly safe names, so no name rule can
 reach either: both are refused on the member's mode instead, which is the
 bullet below. What is left of invariant 2 is a symlink already sitting in
-the destination, which only a resolver opening real directories can see.
-`-x` exists now and so does the resolver; the check that a planted symlink
-cannot be written through is the next commit.
+the destination, and that is closed now too: a symlink planted at a
+component of a member's path, and at the leaf, is refused in both cases and
+nothing is written through it.
+
+Info-ZIP is no oracle for that one. `unzip` 6.00 follows a symlink standing
+at a path component and writes every member through it, into a directory
+beside the destination, exit 0 and no diagnostic. It refuses such a
+component only when the link points at a file, where the descent fails with
+ENOTDIR for reasons that have nothing to do with symlinks. At the leaf it is
+safe, by unlinking the name before it creates it, so the link is replaced
+rather than followed.
 
 ## What it refuses, deliberately
 
