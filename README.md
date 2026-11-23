@@ -89,20 +89,20 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **311 passed, 0 failed**, and then `make overread`, which is
+`make test`: **368 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **117 of the 309
-assertions pass against it**. Those 117 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **139 of the 366
+assertions pass against it**. Those 139 are not reading zipc:
 
-- 67 are facts about the oracles alone. `unzip -t` accepting an archive
+- 74 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
-- 45 pass because doing nothing is indistinguishable from the right answer:
+- 60 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
   destination going untouched. Each
@@ -339,7 +339,12 @@ which is the half that matters, but it gets there by rewriting the name:
 the behaviour invariant 1 rules out here, since the file written then has a
 different name from the one the listing showed.
 
-All eighteen forged archives are covered now. `symlink` and `symlink-dir`,
+All eighteen forged archives are covered now, under -T and under -x: the
+thirteen hostile ones are extracted into a fresh destination whose parent is
+counted, and the five safe ones are extracted by zipc and by unzip and the
+two trees diffed, which is the direction that catches a rule refusing too
+much. With unsafe_name widened to refuse every backslash and every colon,
+12 assertions go red and 6 of them are that leg. `symlink` and `symlink-dir`,
 the two-member attack where a symlink out of the destination is followed by
 a member written through it, have perfectly safe names, so no name rule can
 reach either: both are refused on the member's mode instead, which is the

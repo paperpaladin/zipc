@@ -1412,6 +1412,88 @@ eq "resolver: ... and a symlink no member names was left alone" \
 	"$(find "$TMP/esc/outside" -mindepth 1 | wc -l)" 1
 
 # --------------------------------------------------------------------- #
+# 8b. the malicious-archive sweep, extracted rather than tested         #
+# --------------------------------------------------------------------- #
+# Section 6b runs all eighteen forges through -T, which decompresses and
+# writes nothing.  The mode that writes is -x, and a refusal in -T says
+# nothing about -x unless the two share the rule -- which they do, by
+# sharing the loop, and this is what says so.  tarx's mutation sweep had the
+# same gap the other way round: a thousand corrupt headers listed and none
+# of them extracted, and extracting them is where its divergence was.
+#
+# Each refusal is checked for what did NOT happen as well: nothing inside
+# the destination, nothing beside it, and the canary neither modified nor
+# read.  The destination's parent is where a "../escape" lands if the name
+# rule is loosened, so it is a fresh directory per case and it is counted.
+can_m=$(stat -c %Y "$canary"); can_a=$(stat -c %X "$canary")
+mkdir -p "$TMP/mx"
+xrefuse=0
+for case in escape:1 escape-deep:1 absolute:1 backslash:1 backslash-mixed:1 \
+	    drive:1 drive-bare:1 dotdot-only:1 can:1 en:2 nul:2 sl:1 sld:1; do
+	tag=${case%%:*}; want=${case#*:}
+	rm -rf "$TMP/mx/$tag"
+	mkdir -p "$TMP/mx/$tag/dest"
+	"$ZIPC" -x -C "$TMP/mx/$tag/dest" -f "$TMP/mal/$tag.zip" \
+		>/dev/null 2>"$TMP/mx/$tag.err"
+	eq "-x malicious: $tag exits $want" "$?" "$want"
+	# Not "nothing was written": sld's second member has a safe name and
+	# is written under it, inside the destination, once the symlink it
+	# was aimed through has been refused.  What matters is that nothing
+	# appeared OUTSIDE, which is the whole of invariant 2.
+	eq "-x malicious: $tag ... nothing beside the destination" \
+		"$(find "$TMP/mx/$tag" -mindepth 1 -maxdepth 1 ! -name dest |
+			wc -l)" 0
+	xrefuse=$((xrefuse + 1))
+done
+eq "-x malicious: all thirteen hostile archives were run through -x" \
+	"$xrefuse" 13
+eq "-x malicious: the canary was not modified" "$(stat -c %Y "$canary")" "$can_m"
+eq "-x malicious: ... nor read (atime)" "$(stat -c %X "$canary")" "$can_a"
+# The eleven that are a member refusal rather than an unparseable archive
+# have to say so, and name the member.  en and nul are exit 2 before there
+# is a member, so they are not in this list.
+for tag in escape escape-deep absolute backslash backslash-mixed drive \
+	   drive-bare dotdot-only can sl sld; do
+	assert "-x malicious: $tag refused a member by name" \
+		grep -qF "REFUSING unsafe member" "$TMP/mx/$tag.err"
+done
+# sld is the two-member attack, and -x is the mode where the second member
+# has somewhere to go.  The symlink is refused on its mode, so `out` is
+# created as a real directory and out/escape is written inside it: inside
+# the destination, under the name the listing shows.  unzip refuses that
+# member with exit 2 instead, because it defers symlinks to the end of the
+# run and `out` is not a directory yet when it gets there; both are safe and
+# they are safe for different reasons.
+eq "-x malicious: the member aimed through the symlink lands inside the destination" \
+	"$(cd "$TMP/mx/sld/dest" && find . -type f | sed 's|^\./||')" out/escape
+refute "-x malicious: ... where unzip refuses it (known divergence)" \
+	test -f "$TMP/mal/sdx/dest/out/escape"
+
+# The accept direction, which the thirteen refusals cannot provide: the five
+# forges whose names and modes are safe have to come out under those names,
+# and Info-ZIP is the authority for what they are.  A rule that refuses too
+# much passes every assertion above and fails these.
+xok() {
+	local tag=$1 exp=$2
+	rm -rf "$TMP/mx/ok-$tag" "$TMP/mx/uz-$tag"
+	mkdir -p "$TMP/mx/ok-$tag" "$TMP/mx/uz-$tag"
+	"$ZIPC" -x -C "$TMP/mx/ok-$tag" -f "$TMP/mal/$tag.zip" \
+		>/dev/null 2>&1
+	eq "-x accepts: $tag exits 0" "$?" 0
+	unzip -qq -o -d "$TMP/mx/uz-$tag" "$TMP/mal/$tag.zip" >/dev/null 2>&1
+	eq "-x accepts: $tag ... wrote $exp files, and so did unzip" \
+		"$(find "$TMP/mx/ok-$tag" -type f | wc -l) $(
+		   find "$TMP/mx/uz-$tag" -type f | wc -l)" "$exp $exp"
+	assert "-x accepts: $tag ... under the same names, byte for byte" \
+		diff -r "$TMP/mx/uz-$tag" "$TMP/mx/ok-$tag"
+}
+xok ok 1		# backslash-ok: one file whose name holds a backslash
+xok colon 2		# 12:30.log and ab:cd.txt
+xok dots 6		# six safe names containing ".."
+xok modes 4		# no mode, a regular file's, a fifo's and a socket's
+xok sldos 1		# S_IFLNK bits under a DOS host byte
+
+# --------------------------------------------------------------------- #
 # The modes that are not written yet have to refuse, not pretend.
 #
 # -x used to be accepted, read the archive, match no branch, and return 0 --
@@ -1477,7 +1559,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 308
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 365
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1535,8 +1617,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# directories.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 117 of these, and no more" \
-		"$selfpass" 117
+	eq "harness: the stand-in run passes 139 of these, and no more" \
+		"$selfpass" 139
 fi
 
 echo

@@ -97,7 +97,7 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 both are item 17 and both still want the `-x` leg.
 
-Of the 311 assertions, 117 pass against a stand-in that prints nothing and
+Of the 368 assertions, 139 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 ## Hard invariant
@@ -550,5 +550,23 @@ are only ever invoked by `t/run.sh`.
       NAMES, so the name rule cannot touch either, and the refusal is on
       the member's mode; see the resolver item. So all eighteen forges are
       called now.
-      remaining: the -x leg of it (there is no -x yet).
+      also done: the -x leg of the malicious sweep. All thirteen hostile
+      forges are extracted rather than only tested, each into its own fresh
+      destination with the destination's parent counted, which is where a
+      "../escape" lands; the canary is checked unmodified and unread around
+      the whole loop. The accept direction is the five safe forges extracted
+      by zipc and by unzip into separate trees and diffed, with the file
+      count joined to unzip's in one assertion.
+      found: four of the hostile names are refused twice over. With the
+      name rule unwired from -x and left on -T, 16 assertions go red and
+      escape and escape-deep each put a file beside the destination, but
+      absolute, dotdot-only, nul and empty-name are still refused: an
+      absolute name makes the first component empty and mkdirat says ENOENT,
+      and ".." as a whole name hits O_CREAT|O_EXCL on a directory that
+      exists. So -T and -x share the loop, and where they would not the
+      resolver catches some of it anyway.
+      found: the accept direction catches the over-refusal that the
+      thirteen cannot. With unsafe_name widened to refuse every backslash
+      and every colon, 12 assertions go red, 6 of them in this leg.
+      remaining: the -x leg of the truncation sweeps.
 - [ ] README
