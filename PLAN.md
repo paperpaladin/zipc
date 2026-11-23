@@ -97,7 +97,7 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 both are item 17 and both still want the `-x` leg.
 
-Of the 368 assertions, 139 pass against a stand-in that prints nothing and
+Of the 376 assertions, 144 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 ## Hard invariant
@@ -568,5 +568,12 @@ are only ever invoked by `t/run.sh`.
       found: the accept direction catches the over-refusal that the
       thirteen cannot. With unsafe_name widened to refuse every backslash
       and every colon, 12 assertions go red, 6 of them in this leg.
+      also done: two members with the same name, which the truncation sweep
+      produces by accident and which no oracle objects to. unzip -t exits 0,
+      zipfile's testzip returns None and -T exits 0, since both members
+      decompress with the right CRC; the ambiguity only exists once
+      something writes. unzip -o keeps the second member's bytes, zipc keeps
+      the first and refuses the second on O_CREAT|O_EXCL, and the divergence
+      is asserted on which bytes land rather than on the exit status.
       remaining: the -x leg of the truncation sweeps.
 - [ ] README

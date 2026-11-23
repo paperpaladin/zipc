@@ -45,6 +45,15 @@ implemented.
   producing an archive that decodes to the wrong length.
 - **Appending, updating, deleting, member selection, junking paths.** None
   of it. An archive is written once from a list of paths.
+- **Overwriting on extract.** There is no `-o` and no prompt. The leaf is
+  created with `O_CREAT|O_EXCL`, so a name already present in the
+  destination is refused and a second extraction into the same tree refuses
+  every member. An archive holding the same name twice is refused on the
+  second one for the same reason: neither oracle objects to such an archive
+  (`unzip -t` exits 0, `testzip()` returns None, and `zipc -T` exits 0,
+  because both members decompress and both CRCs are right), but `unzip -o`
+  keeps the second member's bytes where zipc keeps the first and says it
+  refused. Both answers are defensible; only one of them says it chose.
 - **Member order is ours, not an oracle's.** Each directory's entries are
   sorted and then recursed into, so two runs over the same tree give
   byte-identical archives. Info-ZIP cannot confirm that choice: `zip -r`
@@ -89,20 +98,20 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **368 passed, 0 failed**, and then `make overread`, which is
+`make test`: **376 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **139 of the 366
-assertions pass against it**. Those 139 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **144 of the 374
+assertions pass against it**. Those 144 are not reading zipc:
 
-- 74 are facts about the oracles alone. `unzip -t` accepting an archive
+- 78 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
-- 60 pass because doing nothing is indistinguishable from the right answer:
+- 61 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
   destination going untouched. Each

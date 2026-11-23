@@ -710,6 +710,17 @@ def craft_crc_bad(path):
     _patch_sizes(path, 'good.txt', crc=0xdeadbeef)
 
 
+def craft_dupname(path):
+    """Two members with the same name, both with safe names and intact data.
+
+    Nothing refuses this: the format has no rule against it, `zip` will
+    produce one with -g and an update, and a spliced archive produces it by
+    accident.  Which of the two bytes end up on disk is then a property of
+    the extractor rather than of the archive, so zipc refuses the second
+    rather than deciding."""
+    _raw(path, [('dup.txt', b'first\n', 0), ('dup.txt', b'second\n', 0)])
+
+
 def craft_local_disagrees(path):
     """The central directory says one size, the local header another.  The
     central directory is authoritative, so extraction must use its numbers

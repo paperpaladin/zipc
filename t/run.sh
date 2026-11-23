@@ -1494,6 +1494,47 @@ xok modes 4		# no mode, a regular file's, a fifo's and a socket's
 xok sldos 1		# S_IFLNK bits under a DOS host byte
 
 # --------------------------------------------------------------------- #
+# 8c. two members with the same name                                    #
+# --------------------------------------------------------------------- #
+# The format has no rule against it and neither oracle objects: `unzip -t`
+# exits 0, `zipfile.testzip()` returns None, and `zipc -T` exits 0 too,
+# since both members decompress and both CRCs are right.  The archive is
+# only ambiguous once something writes it to disk, and then which of the two
+# bytes survive is a property of the extractor rather than of the archive.
+#
+# Measured: `unzip -o` keeps the SECOND member, zipc keeps the first and
+# refuses the second with exit 1.  So this is not a case where the oracle is
+# wrong, it is a case where the two answers are both defensible and only one
+# of them says out loud that it chose.  O_CREAT|O_EXCL on the leaf is what
+# makes it a refusal rather than a decision, which is the same flag the
+# planted symlink in 8a runs into.
+#
+# It is here because the truncation sweep below produces archives of this
+# shape by accident: a splice at or above the central directory leaves a
+# partial copy of the directory in the prefix with a whole copy after it, so
+# the member list repeats, and 28 of those extractions exit 1 for this
+# reason and not because anything is wrong with them.
+python3 "$ORACLE" craft dupname "$TMP/dup.zip" >/dev/null 2>&1
+assert "dupname: unzip -t accepts it" unzip -tqq "$TMP/dup.zip"
+eq "dupname: zipfile testzip finds no bad member either" \
+	"$(python3 "$ORACLE" testzip "$TMP/dup.zip")" OK
+eq "dupname: both members are listed, under the same name" \
+	"$(unzip -Z1 "$TMP/dup.zip" | tr '\n' ' ')" "dup.txt dup.txt "
+assert "dupname: -T exits 0: both decompress and both CRCs are right" \
+	"$ZIPC" -Tf "$TMP/dup.zip"
+rm -rf "$TMP/dupx" "$TMP/dupu"
+mkdir -p "$TMP/dupx" "$TMP/dupu"
+"$ZIPC" -x -C "$TMP/dupx" -f "$TMP/dup.zip" >/dev/null 2>"$TMP/dup.err"
+eq "dupname: -x refuses the second member, exit 1" "$?" 1
+assert "dupname: ... saying something is already there under that name" \
+	grep -qF "already in the destination under that name" "$TMP/dup.err"
+eq "dupname: ... having written the first member's bytes" \
+	"$(cat "$TMP/dupx/dup.txt")" first
+unzip -qq -o -d "$TMP/dupu" "$TMP/dup.zip" >/dev/null 2>&1
+eq "dupname: unzip -o exits 0 and keeps the second (known divergence)" \
+	"$? $(cat "$TMP/dupu/dup.txt")" "0 second"
+
+# --------------------------------------------------------------------- #
 # The modes that are not written yet have to refuse, not pretend.
 #
 # -x used to be accepted, read the archive, match no branch, and return 0 --
@@ -1559,7 +1600,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 365
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 373
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1617,8 +1658,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# directories.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 139 of these, and no more" \
-		"$selfpass" 139
+	eq "harness: the stand-in run passes 144 of these, and no more" \
+		"$selfpass" 144
 fi
 
 echo
