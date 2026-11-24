@@ -95,9 +95,9 @@ Of the oracles, both directions of the `unzip`/`zipinfo` and `zipfile`
 differentials are wired up for STORE. The malicious-archive sweep covers
 all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
-both are item 17 and both still want the `-x` leg.
+and both have their `-x` leg now.
 
-Of the 376 assertions, 144 pass against a stand-in that prints nothing and
+Of the 381 assertions, 147 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 ## Hard invariant
@@ -460,7 +460,7 @@ are only ever invoked by `t/run.sh`.
       Zip64 data descriptor's 8-byte sizes; and -Z on write.
 - [ ] oracle: unzip and zipinfo, both directions
 - [ ] oracle: Python zipfile, both directions, testzip
-- [ ] the malicious-archive and truncation sweeps
+- [x] the malicious-archive and truncation sweeps
       partly done: the truncation sweep over every byte offset of a small
       archive, 646 cuts of a 323-byte archive written by zip -0, each fed to
       -t and -T under timeout. Every one exits 2, none on a signal, none
@@ -575,5 +575,22 @@ are only ever invoked by `t/run.sh`.
       something writes. unzip -o keeps the second member's bytes, zipc keeps
       the first and refuses the second on O_CREAT|O_EXCL, and the divergence
       is asserted on which bytes land rather than on the exit status.
-      remaining: the -x leg of the truncation sweeps.
+      also done: the -x leg of both truncation sweeps, 966 runs where there
+      were 644 and 969 cuts of the small archive where there were 646. Every
+      cut and every below-directory splice is extracted as well as listed
+      and tested, into one destination that has to be empty when the sweep
+      ends; checked by the destination rather than per run, since 323
+      assertions would all be making the same claim.
+      found: the splices at or above the directory are not all 0 or 2 under
+      -x. 40 of the 77 extract a tree and 28 exit 1, because such a splice
+      leaves a partial copy of the directory in the prefix with a whole copy
+      after it, so a member name repeats and the second is refused on
+      O_CREAT|O_EXCL. Both numbers are counted and asserted rather than
+      allowed, so a run where every splice collapsed into a refusal cannot
+      hide inside the allowance; with O_EXCL dropped the 28 is 0 and the
+      assertion goes red.
+      also done: the accept direction for that leg, which is -x on the
+      splice at the directory offset writing the corpus back to a tree
+      diff -r calls identical.
+      So item 17 is closed.
 - [ ] README

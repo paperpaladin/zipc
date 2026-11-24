@@ -98,20 +98,20 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **376 passed, 0 failed**, and then `make overread`, which is
+`make test`: **381 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **144 of the 374
-assertions pass against it**. Those 144 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **147 of the 379
+assertions pass against it**. Those 147 are not reading zipc:
 
-- 78 are facts about the oracles alone. `unzip -t` accepting an archive
+- 79 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
-- 61 pass because doing nothing is indistinguishable from the right answer:
+- 63 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
   destination going untouched. Each
@@ -428,11 +428,14 @@ kernel rather than analysed. No path is canonicalised and there is no
 window between the check and the write. The
 truncation sweep covers two shapes. Every byte offset of a 323-byte
 archive, 646 cuts, and the 161 structural boundaries of the 6 MB write
-corpus, 644 runs, each fed to `-t` and `-T` under a timeout. The 490 that
-are a cut, or a splice below the directory, must exit 2 with no signal and
-no hang, which they do, as does `unzip -t`; the other 154 are the splices
-at or above the directory, where the file can be sound, and they are the
-paragraph after next.
+corpus, 966 runs, each fed to `-t`, `-T` and `-x` under a timeout. The 735
+that are a cut, or a splice below the directory, must exit 2 with no signal
+and no hang, which they do, as does `unzip -t`; the other 231 are the
+splices at or above the directory, where the file can be sound, and they
+are the paragraph after next. None of the 323 extractions of a cut, and
+none of the cuts or below-directory splices of the large one, wrote a file:
+the backwards scan refuses each before a member is reached, and the
+destination is checked empty after the sweep rather than per run.
 
 That both sweeps ran used to be two floors, `trruns -ge 600` over 646 runs
 and `bn -ge 100` over 161 offsets. A count with slack in it is somewhere a
@@ -466,6 +469,11 @@ neither a signal nor a hang allowed at any: zipc reads 80 of those 154 runs
 and refuses 74. `unzip` refuses 76 of the 77 with "not enough memory for
 bomb detection" and exit 4, its bomb heuristic running out of room rather
 than a judgement on the structure, so it is no oracle for them either
-way. The `-x` leg of both sweeps is the next item. `PLAN.md` tracks the rest as numbered items.
+way. Under `-x`, 40 of those 77 offsets extract a tree and 37 refuse, 28
+of them because a splice at or above the directory leaves a partial copy of
+the central directory in the prefix with a whole copy after it, so a member
+name repeats and the second is refused. The splice at the directory offset
+is the archive itself, and `-x` on it writes the corpus back. `PLAN.md`
+tracks the rest as numbered items.
 
 GPL-3.0-or-later.

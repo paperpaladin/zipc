@@ -1032,10 +1032,20 @@ eq "modes: ... and unzip extracts all four as ordinary files" \
 # timeout's; 128 and up is a signal.
 trn=$(wc -c <"$TMP/tr.zip")
 trsig=; trwrong=; truzbad=; trruns=0; trbadn=0; truzn=0
+# -x extracts into one destination for the whole sweep rather than a fresh
+# one per cut.  Every cut is refused by the backwards scan before a member
+# is reached, so after 323 extractions the directory has to be empty, and
+# one assertion over it says that about all of them.  323 per-cut checks
+# would be 323 assertions making the same claim.
+mkdir -p "$TMP/trx"
 for ((i = 0; i < trn; i++)); do
 	head -c "$i" "$TMP/tr.zip" >"$TMP/cut.zip"
-	for m in t T; do
-		timeout 10 "$ZIPC" "-${m}f" "$TMP/cut.zip" >/dev/null 2>&1
+	for m in t T x; do
+		case $m in
+		x) timeout 10 "$ZIPC" -x -C "$TMP/trx" -f "$TMP/cut.zip" \
+			>/dev/null 2>&1 ;;
+		*) timeout 10 "$ZIPC" "-${m}f" "$TMP/cut.zip" >/dev/null 2>&1 ;;
+		esac
 		r=$?
 		trruns=$((trruns + 1))
 		[ "$r" -eq 2 ] && continue
@@ -1064,8 +1074,10 @@ eq "truncation: unzip -t refuses every prefix too${truzbad:+ [$truzbad]}" \
 # accept.  Both halves are exact here, and neither is a number worked out
 # by hand: the cut count is the archive's own length, and what makes the
 # archive worth cutting is what is in it rather than how big it is.
-eq "truncation: every byte offset of the archive was cut, under -t and -T" \
-	"$trruns" "$((trn * 2))"
+eq "truncation: every byte offset of the archive was cut, under -t, -T and -x" \
+	"$trruns" "$((trn * 3))"
+eq "truncation: ... and none of the $trn extractions wrote anything" \
+	"$(find "$TMP/trx" -mindepth 1 | wc -l)" 0
 eq "truncation: ... of an archive unzip lists two stored members in" \
 	"$(unzip -Z1 "$TMP/tr.zip" | wc -l)" 2
 
@@ -1109,19 +1121,55 @@ tail -c "+$((bcd + 1))" "$TMP/w.zip" >"$TMP/w.cd"
 eq "truncation: the central directory was found to splice back on" \
 	"$(test -s "$TMP/w.cd" && echo yes)" yes
 bsig=; bwrong=; bruns=0; bbadn=0; buzn=0; bab0=0; bab2=0; buzab=0
+bxwrote=0; bxdup=0
+# Two destinations for the -x leg, because the two halves of this sweep make
+# different claims.  Everything that must exit 2 extracts into bxref, which
+# has to be empty when the sweep ends.  The splices at or above the
+# directory can be sound archives, so each of those goes into a bxok
+# emptied beforehand, and the ones that wrote a tree are counted.
+#
+# Exit 1 is allowed for those and only those, and it is not slack: a splice
+# at or above the directory leaves a partial copy of the central directory
+# in the prefix with a whole copy appended after it, so the member list
+# repeats a name, and the second one is refused on O_CREAT|O_EXCL.  Section
+# 8c is that case on its own, over an archive built to hold it rather than
+# one that happens to.  Counted separately, so a run where every splice
+# collapsed to a refusal could not hide inside the allowance.
+mkdir -p "$TMP/bxref" "$TMP/bxok"
 while read -r i; do
 	head -c "$i" "$TMP/w.zip" >"$TMP/bcut.zip"
 	cat "$TMP/bcut.zip" "$TMP/w.cd" >"$TMP/bspl.zip"
-	for m in t T; do
+	for m in t T x; do
 		for f in bcut bspl; do
-			timeout 20 "$ZIPC" "-${m}f" "$TMP/$f.zip" \
-				>/dev/null 2>&1
-			r=$?
+			if [ "$m" = x ]; then
+				if [ "$f" = bspl ] && [ "$i" -ge "$bcd" ]; then
+					rm -rf "$TMP/bxok"
+					mkdir "$TMP/bxok"
+					timeout 20 "$ZIPC" -x -C "$TMP/bxok" \
+						-f "$TMP/$f.zip" >/dev/null 2>&1
+					r=$?
+					[ "$(find "$TMP/bxok" -type f |
+						wc -l)" -gt 0 ] &&
+						bxwrote=$((bxwrote + 1))
+					[ "$r" -eq 1 ] && bxdup=$((bxdup + 1))
+				else
+					timeout 20 "$ZIPC" -x -C "$TMP/bxref" \
+						-f "$TMP/$f.zip" >/dev/null 2>&1
+					r=$?
+				fi
+			else
+				timeout 20 "$ZIPC" "-${m}f" "$TMP/$f.zip" \
+					>/dev/null 2>&1
+				r=$?
+			fi
 			bruns=$((bruns + 1))
 			if [ "$f" = bspl ] && [ "$i" -ge "$bcd" ]; then
-				[ "$r" -eq 0 ] && bab0=$((bab0 + 1))
-				[ "$r" -eq 2 ] && bab2=$((bab2 + 1))
+				[ "$m" != x ] && [ "$r" -eq 0 ] &&
+					bab0=$((bab0 + 1))
+				[ "$m" != x ] && [ "$r" -eq 2 ] &&
+					bab2=$((bab2 + 1))
 				[ "$r" -eq 0 ] || [ "$r" -eq 2 ] && continue
+				[ "$m" = x ] && [ "$r" -eq 1 ] && continue
 			else
 				[ "$r" -eq 2 ] && continue
 			fi
@@ -1146,6 +1194,16 @@ done <"$TMP/bounds"
 bnote=; [ "$bbadn" -gt 0 ] && bnote=" [$bsig$bwrong ]"
 eq "truncation: all $bruns boundary cuts and splices of a 6 MB archive answer, none on a signal$bnote" \
 	"$bbadn" 0
+eq "truncation: none of the cuts or below-directory splices wrote a file under -x" \
+	"$(find "$TMP/bxref" -type f | wc -l)" 0
+# The other half: the splices that can be sound are extracted, and the
+# numbers are what happened rather than a floor.  Of the 77 offsets at or
+# above the directory, 40 extract a tree and 37 are refused, 28 of those on
+# the repeated name described above.  Without this the extraction leg is 369
+# runs that all refuse, which is what the -t and -T legs looked like before
+# the splices were added at all.
+eq "truncation: ... while 40 of the 77 at-or-above-directory splices extract a tree, 28 refusing on a repeated name" \
+	"$bxwrote $bxdup" "40 28"
 eq "truncation: zipc reads $bab0 of the 154 at-or-above-directory splices and refuses $bab2" \
 	"$bab0 $bab2" "80 74"
 eq "truncation: unzip -t refuses every cut, and every splice below the directory" "$buzn" 0
@@ -1168,6 +1226,14 @@ assert "truncation: the splice at the directory offset is the archive itself" \
 	cmp -s "$TMP/b0.zip" "$TMP/w.zip"
 eqne "truncation: ... and zipc and unzip list the same members in it" \
 	"$(zc_names "$TMP/b0.zip")" "$(uz_names "$TMP/b0.zip")"
+# The accept direction for the -x leg, on the one splice that is the archive
+# itself: it extracts to the corpus it was made from.
+rm -rf "$TMP/b0x"
+mkdir -p "$TMP/b0x"
+"$ZIPC" -x -C "$TMP/b0x" -f "$TMP/b0.zip" >/dev/null 2>&1
+eq "truncation: ... and -x on it writes the whole corpus, exit 0" "$?" 0
+assert "truncation: ... identical to the tree that went in" \
+	diff -r "$TMP/wt" "$TMP/b0x"
 # The offsets are computed, so a bounds that returned nothing would make the
 # sweep above pass having run no cuts at all.  That used to be bn -ge 100
 # over 161 offsets, which leaves 61 of them free to stop being cut inside
@@ -1181,9 +1247,9 @@ eqne "truncation: ... and zipc and unzip list the same members in it" \
 # and bruns = (bn + bbelow) * 2 is 0 = 0.  The count of headers found is 0
 # against 38 either way, so joined they still go red.
 python3 "$ORACLE" headeroffs "$TMP/w.zip" >"$TMP/hoffs"
-eq "truncation: all 37 local headers and the directory are among the offsets, each cut under -t and -T" \
+eq "truncation: all 37 local headers and the directory are among the offsets, each cut under -t, -T and -x" \
 	"$(awk 'NR==FNR{b[$1];next} ($1 in b)' "$TMP/bounds" "$TMP/hoffs" |
-		wc -l) $bruns" "38 $((bn * 4))"
+		wc -l) $bruns" "38 $((bn * 6))"
 
 # --------------------------------------------------------------------- #
 # 8. -x: the bytes reach the disk                                       #
@@ -1600,7 +1666,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 373
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 378
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1658,8 +1724,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# directories.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 144 of these, and no more" \
-		"$selfpass" 144
+	eq "harness: the stand-in run passes 147 of these, and no more" \
+		"$selfpass" 147
 fi
 
 echo
