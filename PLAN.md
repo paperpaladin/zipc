@@ -97,7 +97,7 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 381 assertions, 147 pass against a stand-in that prints nothing and
+Of the 389 assertions, 152 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 ## Hard invariant
@@ -386,6 +386,15 @@ are only ever invoked by `t/run.sh`.
       The size floor is what separates them, and it is checked both ways: 4
       MiB of the same zeros is accepted. With the floor set to 0, ten
       assertions go red, six of them over archives zip and zipfile wrote.
+      found later: the three ratio fixtures pinned the cap's direction and
+      not its value. 1029:1, 376:1 and a member under the floor leave every
+      setting from 2:1 to 1028:1 refusing and accepting the same archives:
+      measured, with RATIO_CAP set to 2 and nothing else touched, 381 passed
+      and 0 failed, while a 2:1 cap refuses any member over 8 MiB that does
+      not halve. Two 16 MiB members, urandom and zeros mixed to aim either
+      side of the cap and landing at 44:1 and 54:1, now bracket it: 4
+      assertions go red at 2:1 and 3 at 100:1. That pins it to 44..54 and
+      not to 50, which the harness says rather than implying.
       remaining: nothing for the invariant. The numbers are fixed rather
       than options, which makes a 2 GiB member unextractable and an honest
       10 MB file compressing 100:1 refusable; that is a shortcut comment in

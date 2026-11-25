@@ -595,6 +595,28 @@ def craft_bomb_ratio(path, mib=64):
     _raw(path, [('zeros', b'\0' * (mib << 20), 8)])
 
 
+def craft_ratio_edge(path, ratio=45, mib=16):
+    """One honest member above the ratio floor whose expansion ratio is near
+    the cap, so that the cap's VALUE is checked and not only its direction.
+
+    The suite's other ratio fixtures are 1029:1 and the floor, which leaves
+    every setting from 2:1 to 1028:1 indistinguishable: measured, with the
+    cap at 2:1, the whole suite still passed.  A 2:1 cap refuses any member
+    over 8 MiB that does not halve, which is most real data.
+
+    deflate takes urandom to about 1:1 and zeros to about 1000:1, so a
+    mixture can be aimed at a target ratio.  Aiming is not measuring: the
+    achieved sizes are printed and the suite asserts which side of the cap
+    they fall on."""
+    n = mib << 20
+    rnd = int((n / float(ratio) - n / 1000.0) / (1 - 1 / 1000.0))
+    _raw(path, [('edge', os.urandom(rnd) + b'\0' * (n - rnd), 8)])
+    with zipfile.ZipFile(path) as z:
+        i = z.infolist()[0]
+        out('%d %d %d' % (i.file_size, i.compress_size,
+                          i.file_size // i.compress_size))
+
+
 def craft_bomb_lying(path):
     """A member whose declared size is small and whose actual output is
     large.  The caps let this one through; the inflate output limit is what

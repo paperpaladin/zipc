@@ -520,6 +520,42 @@ eq "caps: a real 376:1 member is not refused for its ratio" \
 	"$("$ZIPC" -Tvf "$TMP/d9.zip" | awk -F'\t' '$1=="d/squishy.txt"{print $3}')" \
 	162000
 
+# The cap's value, which the three fixtures above do not pin at all.  They
+# are 1029:1, 376:1 and a member under the floor, so every setting from 2:1
+# to 1028:1 refuses and accepts exactly the same archives: measured, with
+# RATIO_CAP changed from 50 to 2 and nothing else touched, 381 passed and 0
+# failed.  A 2:1 cap refuses any member over 8 MiB that does not halve,
+# which is most real data, and nothing in the suite could tell.
+#
+# Same shape as vtparse's `agree >= 65536 - 328`, where 229 codepoints of
+# slack hid a width bug across 63 of them, and as the mode rule in section
+# 6c, where making the rule over-strict was invisible until a fixture was
+# built for the accept side.  So two members above the floor, one on each
+# side of 50:1: 16 MiB of urandom and zeros mixed to aim at a ratio, with
+# the sizes the forge achieved printed and asserted rather than assumed.
+#
+# This pins the cap to the range 44..54 rather than to 50. A setting of 48
+# or 52 is still invisible, and saying so is cheaper than two more 16 MiB
+# fixtures for a number that is a judgement call to within a few per cent.
+edge45=$(python3 "$ORACLE" craft ratio-edge "$TMP/e45.zip" 45 | head -1)
+edge55=$(python3 "$ORACLE" craft ratio-edge "$TMP/e55.zip" 55 | head -1)
+eq "caps: the forge aimed below the cap and landed at 44:1" \
+	"$(echo "$edge45" | awk '{print ($3 >= 40 && $3 < 50) ? "in" : $3}')" in
+eq "caps: ... and above it at 54:1" \
+	"$(echo "$edge55" | awk '{print ($3 > 50 && $3 <= 60) ? "in" : $3}')" in
+"$ZIPC" -Tvf "$TMP/e45.zip" >"$TMP/e45.out" 2>"$TMP/e45.err"
+eq "caps: 16 MiB at 44:1, over the floor and under the cap, is accepted" "$?" 0
+eq "caps: ... and all 16 MiB of it came out" \
+	"$(awk -F'\t' '$1=="edge"{print $3}' "$TMP/e45.out")" 16777216
+"$ZIPC" -Tvf "$TMP/e55.zip" >/dev/null 2>"$TMP/e55.err"
+eq "caps: 16 MiB at 54:1, over the floor and over the cap, is refused" "$?" 1
+assert "caps: ... naming the ratio it measured" \
+	grep -q 'expands 54:1, over the 50:1 cap' "$TMP/e55.err"
+assert "caps: unzip -t accepts the 44:1 member (agreement)" \
+	unzip -tqq "$TMP/e45.zip"
+assert "caps: ... and the 54:1 member too (known divergence)" \
+	unzip -tqq "$TMP/e55.zip"
+
 # --------------------------------------------------------------------- #
 # 5c. the Zip64 end-of-central-directory record                         #
 # --------------------------------------------------------------------- #
@@ -1666,7 +1702,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 378
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 386
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1724,8 +1760,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# directories.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 147 of these, and no more" \
-		"$selfpass" 147
+	eq "harness: the stand-in run passes 152 of these, and no more" \
+		"$selfpass" 152
 fi
 
 echo

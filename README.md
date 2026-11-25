@@ -98,20 +98,20 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **381 passed, 0 failed**, and then `make overread`, which is
+`make test`: **389 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **147 of the 379
-assertions pass against it**. Those 147 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **152 of the 387
+assertions pass against it**. Those 152 are not reading zipc:
 
-- 79 are facts about the oracles alone. `unzip -t` accepting an archive
+- 81 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
-- 63 pass because doing nothing is indistinguishable from the right answer:
+- 66 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
   destination going untouched. Each
@@ -286,6 +286,19 @@ suite also keeps 4 MiB of the same zeros as a member that must be accepted,
 so the rule cannot drift into "refuse anything that compresses well". What
 the cap costs: an honest 10 MB file that compresses better than 50:1 is
 refused, and the numbers are fixed rather than options.
+
+Those three fixtures are 1029:1, 376:1 and a member under the floor, so for
+a long time they pinned the cap's direction and not its value. Measured,
+with `RATIO_CAP` changed from 50 to 2 and nothing else touched: 381 passed,
+0 failed. A 2:1 cap refuses any member over 8 MiB that does not halve, which
+is most real data, and 381 assertions could not tell. There are now two
+members above the floor, 16 MiB each, urandom and zeros mixed to aim either
+side of the cap and landing at 44:1 and 54:1, with the sizes the forge
+achieved printed and asserted rather than assumed. The first must be
+accepted and the second refused, which pins the cap to the range 44..54. A
+setting of 48 or 52 is still invisible, and saying so is cheaper than two
+more 16 MiB fixtures for a number that is a judgement to within a few per
+cent. At 2:1 four assertions go red, at 100:1 three.
 
 Info-ZIP's `unzip -t` does not compare the central directory's compressed
 size against the local file header's. An archive whose directory says
