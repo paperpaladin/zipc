@@ -1365,22 +1365,40 @@ assert "-x: ... the same tree as the -C run over the same archive" \
 # unzip, not against my reading of APPNOTE: zip stores st_mode in the top
 # half of external_attr for a Unix-made entry, and these are the same two
 # files under both extractors.
-mkdir -p "$TMP/pm/t"
+# Directories as well as files.  The rule lived in the file branch alone for
+# one commit and this check listed `find -type f`, so it agreed about every
+# row it had: unzip restores 0700 on a directory member where zipc left it
+# at 0755, and nothing could see it.  Same shape as httpd asserting nine of
+# its fifteen MIME rows and the `ico` one being free to be wrong.
+#
+# `ro` is 0500 and holds a file, which is the case that decides WHEN the
+# mode is applied rather than whether: applied at mkdir time, the member
+# inside it cannot be created.  unzip defers directory permissions to the
+# end of the run and so does zipc now.
+mkdir -p "$TMP/pm/t/ro" "$TMP/pm/t/priv"
 printf '#!/bin/sh\necho hi\n' >"$TMP/pm/t/exec.sh"
 printf 'private\n' >"$TMP/pm/t/secret"
+printf 'under a read-only directory\n' >"$TMP/pm/t/ro/inside"
 chmod 755 "$TMP/pm/t/exec.sh"
 chmod 600 "$TMP/pm/t/secret"
+chmod 700 "$TMP/pm/t/priv"
+chmod 500 "$TMP/pm/t/ro"
 (cd "$TMP/pm" && zip -q -r ../perm.zip t)
-perms() { (cd "$1" && find t -type f | LC_ALL=C sort |
+chmod -R u+w "$TMP/pm"
+perms() { (cd "$1" && find t \( -type f -o -type d \) | LC_ALL=C sort |
 	xargs stat -c '%n %a'); }
 rm -rf "$TMP/pmz" "$TMP/pmu"
 mkdir -p "$TMP/pmz" "$TMP/pmu"
 "$ZIPC" -x -C "$TMP/pmz" -f "$TMP/perm.zip" >/dev/null 2>&1
+eq "-x: an 0500 directory member does not stop the member inside it" "$?" 0
 unzip -qq -o -d "$TMP/pmu" "$TMP/perm.zip" >/dev/null 2>&1
-eqne "-x: the 0777 bits are the ones unzip restores" \
+eqne "-x: the 0777 bits are the ones unzip restores, directories included" \
 	"$(perms "$TMP/pmz")" "$(perms "$TMP/pmu")"
-eq "-x: ... which for these two are 755 and 600" \
-	"$(perms "$TMP/pmz")" "$(printf 't/exec.sh 755\nt/secret 600')"
+eq "-x: ... which for these five are 500, 700, 755 and 600" \
+	"$(perms "$TMP/pmz" | tr '\n' ' ')" \
+	"t 755 t/exec.sh 755 t/priv 700 t/ro 500 t/ro/inside 644 t/secret 600 "
+eq "-x: ... and the file under the read-only directory has its bytes" \
+	"$(cat "$TMP/pmz/t/ro/inside")" "under a read-only directory"
 
 # A member whose bytes do not match its own CRC-32 is not written at all.
 # The CRC is checked before the file is created, so a corrupt archive
@@ -1702,7 +1720,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 386
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 388
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1760,8 +1778,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# directories.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 152 of these, and no more" \
-		"$selfpass" 152
+	eq "harness: the stand-in run passes 153 of these, and no more" \
+		"$selfpass" 153
 fi
 
 echo

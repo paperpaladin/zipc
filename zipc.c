@@ -1212,6 +1212,25 @@ static void extract_one(const Ent *t, const Buf *o)
 		leaf = sl + 1;
 	}
 
+	/* A directory member carries its own mode, and that is applied here
+	 * rather than at mkdirat time because the mode may be one that stops
+	 * zipc writing inside it: 0500 is a legal directory mode and members
+	 * under it have to be created first.  main() calls this for every
+	 * directory member after every file has been written, which is also
+	 * how unzip defers directory permissions.
+	 *
+	 * The rule itself was in extract_one for files only for one commit,
+	 * and the assertion that checked it listed `find -type f`, so it
+	 * agreed about every row it had. unzip restores 0700 on a directory
+	 * member where zipc left 0755. Same shape as httpd asserting nine of
+	 * fifteen MIME rows. */
+	if (dfd >= 0 && !leaf && (t->madeby >> 8) == 3 &&
+	    ((t->extattr >> 16) & 0777) &&
+	    fchmod(dfd, (t->extattr >> 16) & 0777) < 0) {
+		warn_("%s: %s", t->name, strerror(errno));
+		failures++;
+	}
+
 	if (dfd >= 0 && leaf) {
 		/* Non-goal: ownership, and any permission bit outside the
 		 * 0777 set.  The mode is honoured only for a Unix-made entry,
@@ -1807,11 +1826,8 @@ int main(int argc, char **argv)
 			uint64_t off = member_data(&v[k]);
 			if (off == UINT64_MAX)
 				continue;
-			if (v[k].isdir) {
-				if (mode == 'x')
-					extract_one(&v[k], NULL);
-				continue;
-			}
+			if (v[k].isdir)
+				continue;	/* -x: the loop below */
 			const char *why = member_bytes(&v[k], off, &o);
 			if (why) {
 				warn_("%s: %s", v[k].name, why);
@@ -1845,6 +1861,16 @@ int main(int argc, char **argv)
 			if (verbose)
 				printf("%s\t%08x\t%zu\n", v[k].name, got, o.n);
 		}
+		/* Directory members last, so that a mode with no write bit
+		 * in it cannot stop the members inside from being created.
+		 * The walk in extract_one has already made every directory a
+		 * file member needed; what is left for these is the empty
+		 * ones and all of their modes. */
+		if (mode == 'x')
+			for (uint64_t k = 0; k < e.nent; k++)
+				if (v[k].isdir && !unsafe_name(v[k].name) &&
+				    !ent_islink(&v[k]))
+					extract_one(&v[k], NULL);
 		free(o.p);
 	}
 	return failures ? 1 : 0;
