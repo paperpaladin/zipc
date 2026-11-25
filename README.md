@@ -31,7 +31,10 @@ implemented.
   `-o`, no prompt and no second extraction into the same tree. A symlink
   member is refused outright rather than created, which is a non-goal
   below. Nothing but the 0777 bits of a member's mode is restored, and
-  nothing at all of its timestamps. `-x` used to read the archive, extract
+  nothing at all of its timestamps. Those bits were restored on files and
+  not on directories for one commit, and the check listed `find -type f`,
+  so it agreed about every row it had while `unzip` was putting 0700 on a
+  directory member and zipc 0755. `-x` used to read the archive, extract
   nothing, and exit 0.
 - **Data descriptors on write** (`-D`) and **Zip64 on write** (`-Z`) exit 2.
   Both are read unconditionally. On the read side, data descriptors are
@@ -98,20 +101,20 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **389 passed, 0 failed**, and then `make overread`, which is
+`make test`: **391 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **152 of the 387
-assertions pass against it**. Those 152 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **153 of the 389
+assertions pass against it**. Those 153 are not reading zipc:
 
 - 81 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
-- 66 pass because doing nothing is indistinguishable from the right answer:
+- 67 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
   destination going untouched. Each

@@ -97,7 +97,7 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 389 assertions, 152 pass against a stand-in that prints nothing and
+Of the 391 assertions, 153 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 ## Hard invariant
@@ -318,6 +318,16 @@ are only ever invoked by `t/run.sh`.
       which unzip -d also refuses. Watched red: dropping the last byte of
       every member fails 8, ignoring the stored mode fails 2, and moving
       the write above the CRC check fails 1.
+      found: the 0777 bits were restored on files and not on directories,
+      and the assertion for them listed `find -type f`, so it agreed about
+      every row it had. unzip puts 0700 on a directory member where zipc
+      left 0755. The fixture now holds a 0700 directory and a 0500 one with
+      a file inside it, and lists directories as well as files; the second
+      of those decides when the mode is applied rather than whether, since
+      applied at mkdirat time it stops the member inside being created.
+      Directory members are a second pass after every file now, which is
+      what unzip does. Watched red both ways: 2 assertions with the chmod
+      removed, 4 with it moved back into the first pass.
       found: the count guarding those diffs was read off `unzip -Z1`, which
       over w.zip is a count of an archive zipc wrote. Against the stand-in
       there was no archive, so unzip listed 0, zipc extracted 0, and both
