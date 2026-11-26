@@ -51,7 +51,11 @@ implemented.
 - **Overwriting on extract.** There is no `-o` and no prompt. The leaf is
   created with `O_CREAT|O_EXCL`, so a name already present in the
   destination is refused and a second extraction into the same tree refuses
-  every member. An archive holding the same name twice is refused on the
+  every member. A member whose DEFLATE stream is cut short is not written as
+  a short file either: the decoder says so before anything reaches the disk,
+  so the member is absent and the rest of the archive is complete, where
+  `unzip` writes the 65536 bytes it managed to inflate of a member declaring
+  200000 and reports the failure afterwards. An archive holding the same name twice is refused on the
   second one for the same reason: neither oracle objects to such an archive
   (`unzip -t` exits 0, `testzip()` returns None, and `zipc -T` exits 0,
   because both members decompress and both CRCs are right), but `unzip -o`
@@ -101,20 +105,20 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **391 passed, 0 failed**, and then `make overread`, which is
+`make test`: **396 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **153 of the 389
-assertions pass against it**. Those 153 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **156 of the 394
+assertions pass against it**. Those 156 are not reading zipc:
 
-- 81 are facts about the oracles alone. `unzip -t` accepting an archive
+- 83 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
-- 67 pass because doing nothing is indistinguishable from the right answer:
+- 68 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
   destination going untouched. Each

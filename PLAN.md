@@ -97,7 +97,7 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 391 assertions, 153 pass against a stand-in that prints nothing and
+Of the 396 assertions, 156 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 ## Hard invariant
@@ -608,6 +608,17 @@ are only ever invoked by `t/run.sh`.
       allowed, so a run where every splice collapsed into a refusal cannot
       hide inside the allowance; with O_EXCL dropped the 28 is 0 and the
       assertion goes red.
+      found: the -x refusal check in the boundary sweep counted files where
+      the byte sweep counts everything in its destination, so a defect
+      creating a member's parent directories before the member was validated
+      would have been invisible in one and visible in the other. Both count
+      everything now. Nothing witnesses the difference inside the sweep,
+      measured: with cd_plausible returning 1 unconditionally, which is what
+      makes a prefix parse, nothing reaches a member at all. What does
+      witness it is a truncated DEFLATE member under -x, which is checked by
+      the member being absent rather than short: with the error path writing
+      what it had inflated, 2 assertions go red and the member is on disk
+      with 65536 of its 200000 bytes, which is what unzip leaves behind.
       also done: the accept direction for that leg, which is -x on the
       splice at the directory offset writing the corpus back to a tree
       diff -r calls identical.

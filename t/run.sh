@@ -1230,8 +1230,17 @@ done <"$TMP/bounds"
 bnote=; [ "$bbadn" -gt 0 ] && bnote=" [$bsig$bwrong ]"
 eq "truncation: all $bruns boundary cuts and splices of a 6 MB archive answer, none on a signal$bnote" \
 	"$bbadn" 0
-eq "truncation: none of the cuts or below-directory splices wrote a file under -x" \
-	"$(find "$TMP/bxref" -type f | wc -l)" 0
+# -mindepth 1 rather than -type f, which is the same claim written the way
+# that can see a directory.  The byte sweep above counts everything in its
+# destination and this counted files, so a defect creating a member's parent
+# directories before the member was validated would have been invisible here
+# and visible there.  Nothing witnesses the difference: with cd_plausible
+# returning 1 unconditionally, which is the plant that makes a prefix parse,
+# nothing reaches a member at all and the destination stays empty either
+# way.  The dcut check in section 8 is the one that watches this property
+# with a plant behind it.
+eq "truncation: none of the cuts or below-directory splices wrote anything under -x" \
+	"$(find "$TMP/bxref" -mindepth 1 | wc -l)" 0
 # The other half: the splices that can be sound are extracted, and the
 # numbers are what happened rather than a floor.  Of the 77 offsets at or
 # above the directory, 40 extract a tree and 37 are refused, 28 of those on
@@ -1400,6 +1409,26 @@ eq "-x: ... which for these five are 500, 700, 755 and 600" \
 eq "-x: ... and the file under the read-only directory has its bytes" \
 	"$(cat "$TMP/pmz/t/ro/inside")" "under a read-only directory"
 
+# A member whose DEFLATE stream is cut short is not written as a short file.
+# The decoder says so before anything reaches the disk, so the member is
+# absent and the rest of the archive is complete.  unzip writes what it
+# managed to inflate and reports the failure afterwards, which is a
+# divergence and the reason this is checked by the member's presence rather
+# than by the exit status: both of us exit nonzero.
+rm -rf "$TMP/xdc" "$TMP/udc"
+mkdir -p "$TMP/xdc" "$TMP/udc"
+"$ZIPC" -x -C "$TMP/xdc" -f "$TMP/dcut.zip" >/dev/null 2>&1
+eq "-x: a truncated DEFLATE member exits 1" "$?" 1
+refute "-x: ... and that member is not on disk at all" \
+	test -e "$TMP/xdc/d/random.bin"
+eq "-x: ... while the other four members are" \
+	"$(find "$TMP/xdc" -mindepth 1 ! -type d | wc -l)" 4
+unzip -qq -o -d "$TMP/udc" "$TMP/dcut.zip" >/dev/null 2>&1
+assert "-x: unzip writes the truncated member anyway (known divergence)" \
+	test -s "$TMP/udc/d/random.bin"
+eq "-x: ... 65536 of the 200000 bytes it declares" \
+	"$(stat -c %s "$TMP/udc/d/random.bin")" 65536
+
 # A member whose bytes do not match its own CRC-32 is not written at all.
 # The CRC is checked before the file is created, so a corrupt archive
 # leaves nothing behind.  unzip writes the file and then reports the bad
@@ -1409,7 +1438,8 @@ rm -rf "$TMP/xcb" "$TMP/ucb"
 mkdir -p "$TMP/xcb" "$TMP/ucb"
 "$ZIPC" -x -C "$TMP/xcb" -f "$TMP/cbad.zip" >/dev/null 2>"$TMP/xcb.err"
 eq "-x: a member whose CRC does not match exits 1" "$?" 1
-eq "-x: ... and nothing was written" "$(find "$TMP/xcb" -type f | wc -l)" 0
+eq "-x: ... and nothing was written, not even a directory" \
+	"$(find "$TMP/xcb" -mindepth 1 | wc -l)" 0
 unzip -qq -o -d "$TMP/ucb" "$TMP/cbad.zip" >/dev/null 2>&1
 eq "-x: ... where unzip writes the file and then reports it (divergence)" \
 	"$(find "$TMP/ucb" -type f | wc -l)" 1
@@ -1720,7 +1750,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 388
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 393
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1778,8 +1808,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# directories.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 153 of these, and no more" \
-		"$selfpass" 153
+	eq "harness: the stand-in run passes 156 of these, and no more" \
+		"$selfpass" 156
 fi
 
 echo
