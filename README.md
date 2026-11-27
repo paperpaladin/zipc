@@ -317,6 +317,20 @@ setting of 48 or 52 is still invisible, and saying so is cheaper than two
 more 16 MiB fixtures for a number that is a judgement to within a few per
 cent. At 2:1 four assertions go red, at 100:1 three.
 
+The same question asked of the two declared-size caps comes out differently,
+and it is worth writing down rather than leaving as a number nobody has
+checked. The per-member cap is pinned between 200 MiB and 3 GiB: below that
+the twenty 200 MiB members of `bomb-total` trip the per-member cap instead
+of the whole-archive one and the assertion naming the message goes red,
+above it `bomb-declared`'s 3 GiB is accepted. The whole-archive cap is
+pinned only from below, at the 64 MiB of `bomb-ratio`, which must reach the
+ratio check rather than being refused on the total first. Measured, with
+`TOTAL_CAP` set from 2 GiB to 65 MiB and nothing else touched: 397 passed, 0
+failed. Closing that would need an archive declaring just under 2 GiB that
+has to be ACCEPTED, and to clear the ratio check on the way it would need
+about 40 MB of real compressed data in it. No fixture that size is going
+into this repository, so the gap is stated instead.
+
 Info-ZIP's `unzip -t` does not compare the central directory's compressed
 size against the local file header's. An archive whose directory says
 `csize+1` while the data and the local header are correct is accepted by

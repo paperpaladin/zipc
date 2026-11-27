@@ -405,6 +405,17 @@ are only ever invoked by `t/run.sh`.
       side of the cap and landing at 44:1 and 54:1, now bracket it: 4
       assertions go red at 2:1 and 3 at 100:1. That pins it to 44..54 and
       not to 50, which the harness says rather than implying.
+      found later: the whole-archive cap has 64x of slack and the fixtures
+      cannot close it. It is pinned from below at bomb-ratio's 64 MiB, which
+      has to reach the ratio check rather than being refused on the total,
+      and from above at bomb-total's 4 GiB; measured, with TOTAL_CAP set
+      from 2 GiB to 65 MiB, 397 passed and 0 failed. The per-member cap is
+      narrower, 200 MiB to 3 GiB, because below 200 MiB bomb-total's members
+      trip the wrong cap and the message assertion says so. Closing the
+      first needs an archive declaring just under 2 GiB that must be
+      accepted, carrying about 40 MB of real compressed data to clear the
+      ratio check on the way, which is not a fixture this repository is
+      going to hold. Stated rather than left as a number nobody checked.
       remaining: nothing for the invariant. The numbers are fixed rather
       than options, which makes a 2 GiB member unextractable and an honest
       10 MB file compressing 100:1 refusable; that is a shortcut comment in
