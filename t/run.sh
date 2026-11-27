@@ -22,6 +22,18 @@ mkdir -p "$TMP"
 
 pass=0
 fail=0
+# Every forge t/oracle.py offers has to be used by this file.  Four of them
+# sat uncalled for weeks -- crc-bad, bomb-declared, bomb-lying and the
+# round-trip tree -- and each time PLAN.md claimed the suite covered what
+# they are for.  So they are invoked through this wrapper, which records the
+# tag, and the set is compared at the end against the set oracle.py lists.
+# At run time and not by grepping this file: a list read out of the harness
+# would agree with the harness whether or not the call ran, which is how
+# zstdf's construct check came to hold 45 tautologies.
+craft() {
+	printf '%s\n' "$1" >>"$TMP/crafted"
+	python3 "$ORACLE" craft "$@"
+}
 ok() { pass=$((pass+1)); printf 'ok   %s\n' "$1"; }
 no() { fail=$((fail+1)); printf 'FAIL %s\n' "$1"; }
 # assert <name> <cmd...>  -- passes if the command succeeds
@@ -179,7 +191,7 @@ eqne "EOCD: zipc reads the far decoy, names as unzip reads them uncommented" \
 # The decoy as the final 22 bytes of the file: its own comment-length field
 # is 0, which is correct for where it sits, so the length filter passes it
 # and only "does this offset point at a central directory header" rejects it.
-python3 "$ORACLE" craft eocd-in-comment "$TMP/decoy.zip" >/dev/null
+craft eocd-in-comment "$TMP/decoy.zip" >/dev/null
 eq "EOCD: decoy as the final 22 bytes: right member" \
 	"$(zc_names "$TMP/decoy.zip")" "real.txt"
 refute "EOCD: unzip cannot read the adversarial decoy (known divergence)" \
@@ -191,7 +203,7 @@ refute "EOCD: zipfile cannot read it either (known divergence)" \
 # plausibility filter has nothing to judge and the comment length is the only
 # thing left that is wrong.  Without this archive, deleting the length check
 # passed all 74 of the other assertions.
-python3 "$ORACLE" craft eocd-in-comment-saturated "$TMP/sat.zip" >/dev/null
+craft eocd-in-comment-saturated "$TMP/sat.zip" >/dev/null
 eq "EOCD: a saturated decoy is rejected on its comment length" \
 	"$(zc_names "$TMP/sat.zip")" "real.txt"
 refute "EOCD: unzip cannot read the saturated decoy (known divergence)" \
@@ -264,7 +276,7 @@ done
 # The disagreement cases.  Info-ZIP detects the size one too (it warns and
 # exits 1), which is the agreement worth having: zipc is not inventing a
 # stricter rule than the format's own tool applies.
-python3 "$ORACLE" craft local-disagrees "$TMP/ld.zip" >/dev/null
+craft local-disagrees "$TMP/ld.zip" >/dev/null
 "$ZIPC" -Tf "$TMP/ld.zip" >/dev/null 2>"$TMP/ld.err"
 eq "local header: a size disagreement exits 1" "$?" 1
 assert "local header: ... and says which numbers disagree" \
@@ -274,7 +286,7 @@ assert "local header: ... and says it used the central directory" \
 refute "local header: unzip -t also rejects the size disagreement" \
 	unzip -t "$TMP/ld.zip"
 
-python3 "$ORACLE" craft local-name-differs "$TMP/ln.zip" >/dev/null
+craft local-name-differs "$TMP/ln.zip" >/dev/null
 "$ZIPC" -Tf "$TMP/ln.zip" >/dev/null 2>"$TMP/ln.err"
 eq "local header: a name disagreement exits 1" "$?" 1
 assert "local header: ... and is reported as a refusal" \
@@ -320,21 +332,21 @@ assert "STORE: unzip extracts the one stored member" \
 assert "STORE: ... byte-identical" cmp "$TMP/s/a.txt" "$TMP/onex/s/a.txt"
 
 # A stored member whose two sizes differ is refused rather than copied.
-python3 "$ORACLE" craft store-size-mismatch "$TMP/ssm.zip" >/dev/null
+craft store-size-mismatch "$TMP/ssm.zip" >/dev/null
 "$ZIPC" -Tf "$TMP/ssm.zip" >/dev/null 2>"$TMP/ssm.err"
 eq "STORE: differing compressed/uncompressed sizes exit 1" "$?" 1
 assert "STORE: ... and say so" \
 	grep -q 'different compressed and uncompressed sizes' "$TMP/ssm.err"
 
 # An encrypted member is refused, not silently extracted as garbage.
-python3 "$ORACLE" craft encrypted "$TMP/enc.zip" >/dev/null
+craft encrypted "$TMP/enc.zip" >/dev/null
 "$ZIPC" -Tf "$TMP/enc.zip" >/dev/null 2>"$TMP/enc.err"
 eq "encrypted member exits 1" "$?" 1
 assert "encrypted member says it is unsupported" \
 	grep -q 'encrypted' "$TMP/enc.err"
 
 # A method we do not implement is refused by name, not guessed at.
-python3 "$ORACLE" craft method99 "$TMP/m99.zip" >/dev/null
+craft method99 "$TMP/m99.zip" >/dev/null
 "$ZIPC" -Tf "$TMP/m99.zip" >/dev/null 2>"$TMP/m99.err"
 eq "unknown compression method exits 1" "$?" 1
 assert "unknown compression method says so" \
@@ -382,7 +394,7 @@ refute "DEFLATE: unzip -t rejects it too" unzip -t "$TMP/dcut.zip"
 # crc_agree checks above could not see it: they diff zipc's computed CRC
 # against zipinfo's declared one themselves, which is the comparison zipc was
 # not doing.
-python3 "$ORACLE" craft crc-bad "$TMP/cbad.zip" >/dev/null
+craft crc-bad "$TMP/cbad.zip" >/dev/null
 "$ZIPC" -Tf "$TMP/cbad.zip" >/dev/null 2>"$TMP/cbad.err"
 eq "CRC: a member whose CRC does not match its bytes exits 1" "$?" 1
 assert "CRC: ... and says both numbers" \
@@ -405,7 +417,7 @@ eq "CRC: zipfile names it as the bad member too" \
 # are correct.  The unflagged variant below is what makes that branch
 # load-bearing rather than merely unexercised: identical archive, bit 3
 # cleared everywhere, and then the same three zeros are a disagreement.
-python3 "$ORACLE" craft datadesc "$TMP/dd.zip" >/dev/null
+craft datadesc "$TMP/dd.zip" >/dev/null
 eq "datadesc: all three members carry bit 3" \
 	"$(python3 "$ORACLE" flags "$TMP/dd.zip" | grep -c '0x0008')" 3
 assert "datadesc: unzip -t reads the archive zipfile wrote" \
@@ -414,7 +426,7 @@ assert "datadesc: zipc -T reads it too" "$ZIPC" -Tf "$TMP/dd.zip"
 cd_agree "datadesc" "$TMP/dd.zip"
 crc_agree "datadesc" "$TMP/dd.zip"
 
-python3 "$ORACLE" craft datadesc-unflagged "$TMP/ddu.zip" >/dev/null
+craft datadesc-unflagged "$TMP/ddu.zip" >/dev/null
 "$ZIPC" -Tf "$TMP/ddu.zip" >/dev/null 2>"$TMP/ddu.err"
 eq "datadesc: with bit 3 cleared the same zeros are a disagreement" "$?" 1
 assert "datadesc: ... reported as zeros against the directory's numbers" \
@@ -436,7 +448,7 @@ assert "datadesc: unzip -t accepts the unflagged one (known divergence)" \
 # gigabytes and producing sixteen bytes, and zipfile's testzip returns None:
 # the declared uncompressed size is not checked against the output by either,
 # the same shape as unzip -t not comparing the two compressed sizes.
-python3 "$ORACLE" craft bomb-declared "$TMP/bd.zip" >/dev/null
+craft bomb-declared "$TMP/bd.zip" >/dev/null
 "$ZIPC" -Tf "$TMP/bd.zip" >/dev/null 2>"$TMP/bd.err"
 eq "caps: a member declaring 3 GiB exits 1" "$?" 1
 assert "caps: ... naming the per-member cap" \
@@ -447,7 +459,7 @@ eq "caps: zipfile testzip accepts it too (known divergence)" \
 
 # Twenty members, each declaring 200 MiB.  No single one is over the
 # per-member cap, so only the running total can refuse this.
-python3 "$ORACLE" craft bomb-total "$TMP/bt.zip" >/dev/null
+craft bomb-total "$TMP/bt.zip" >/dev/null
 "$ZIPC" -Tf "$TMP/bt.zip" >/dev/null 2>"$TMP/bt.err"
 eq "caps: twenty members under the per-member cap, over the total, exit 1" \
 	"$?" 1
@@ -472,7 +484,7 @@ assert "caps: unzip -t accepts that one too (known divergence)" \
 # bytes from inflating four megabytes and then checking the CRC, and the
 # message is what pins it.  With the limit removed that is exactly what
 # zipc would do, and it would still exit 1.
-python3 "$ORACLE" craft bomb-lying "$TMP/bl.zip" >/dev/null
+craft bomb-lying "$TMP/bl.zip" >/dev/null
 "$ZIPC" -Tf "$TMP/bl.zip" >/dev/null 2>"$TMP/bl.err"
 eq "caps: a member declaring 1 KiB with 4 MiB behind it exits 1" "$?" 1
 assert "caps: ... stopped by the output limit, not by the CRC afterwards" \
@@ -495,7 +507,7 @@ eq "caps: zipfile testzip names the member too" \
 # is real text, goes 376:1.  A bare ratio cap set below the bomb's worst case
 # refuses honest files, so the floor does the separating and the ratio only
 # judges members big enough for the expansion to matter.
-python3 "$ORACLE" craft bomb-ratio "$TMP/br.zip" >/dev/null
+craft bomb-ratio "$TMP/br.zip" >/dev/null
 "$ZIPC" -Tf "$TMP/br.zip" >/dev/null 2>"$TMP/br.err"
 eq "caps: 64 MiB of honest zeros exits 1 on the expansion ratio" "$?" 1
 assert "caps: ... naming the ratio and the floor it applies above" \
@@ -508,7 +520,7 @@ eq "caps: zipfile testzip does too (known divergence)" \
 # The same member below the floor, which must be accepted.  Without this the
 # rule could be "refuse anything that compresses well" and the suite would
 # agree with it, while -T refused the corpus.
-python3 "$ORACLE" craft bomb-ratio "$TMP/br4.zip" 4 >/dev/null
+craft bomb-ratio "$TMP/br4.zip" 4 >/dev/null
 "$ZIPC" -Tvf "$TMP/br4.zip" >"$TMP/br4.out" 2>"$TMP/br4.err"
 eq "caps: 4 MiB of the same zeros is under the floor and accepted" "$?" 0
 eq "caps: ... and all 4 MiB of it came out" \
@@ -537,8 +549,8 @@ eq "caps: a real 376:1 member is not refused for its ratio" \
 # This pins the cap to the range 44..54 rather than to 50. A setting of 48
 # or 52 is still invisible, and saying so is cheaper than two more 16 MiB
 # fixtures for a number that is a judgement call to within a few per cent.
-edge45=$(python3 "$ORACLE" craft ratio-edge "$TMP/e45.zip" 45 | head -1)
-edge55=$(python3 "$ORACLE" craft ratio-edge "$TMP/e55.zip" 55 | head -1)
+edge45=$(craft ratio-edge "$TMP/e45.zip" 45 | head -1)
+edge55=$(craft ratio-edge "$TMP/e55.zip" 55 | head -1)
 eq "caps: the forge aimed below the cap and landed at 44:1" \
 	"$(echo "$edge45" | awk '{print ($3 >= 40 && $3 < 50) ? "in" : $3}')" in
 eq "caps: ... and above it at 54:1" \
@@ -568,7 +580,7 @@ assert "caps: ... and the 54:1 member too (known divergence)" \
 # This is the whole-archive half of Zip64.  The per-member half, a 0x0001
 # extra field in a central directory entry, is not reached by any archive an
 # archiver will write without 4 GB of data, and is not covered here.
-python3 "$ORACLE" craft zip64-eocd "$TMP/z64.zip" >/dev/null
+craft zip64-eocd "$TMP/z64.zip" >/dev/null
 z64rec=$(printf 'PK\006\006'); z64loc=$(printf 'PK\006\007')
 assert "zip64: the archive carries a Zip64 EOCD record" \
 	grep -qa "$z64rec" "$TMP/z64.zip"
@@ -795,7 +807,7 @@ assert "write: zipc -T accepts its own archive (self-agreement only)" \
 # --------------------------------------------------------------------- #
 # A nonzero disk number.  Nothing writes a single-part archive that says it
 # is part of a set, so this is forged, and unzip refuses it too.
-python3 "$ORACLE" craft multidisk "$TMP/md.zip" >/dev/null
+craft multidisk "$TMP/md.zip" >/dev/null
 "$ZIPC" -tf "$TMP/md.zip" >/dev/null 2>"$TMP/md.err"
 eq "multi-disk: a nonzero disk number exits 2" "$?" 2
 assert "multi-disk: ... and says which disk it was told it is on" \
@@ -847,7 +859,7 @@ for case in 'escape:a ".." component' \
 	    'drive-bare:a drive letter' \
 	    'dotdot-only:a ".." component'; do
 	tag=${case%%:*}; want=${case#*:}
-	python3 "$ORACLE" craft "$tag" "$TMP/mal/$tag.zip" >/dev/null
+	craft "$tag" "$TMP/mal/$tag.zip" >/dev/null
 	"$ZIPC" -Tf "$TMP/mal/$tag.zip" >/dev/null 2>"$TMP/mal/$tag.err"
 	eq "malicious: $tag is refused, exit 1" "$?" 1
 	assert "malicious: $tag ... with a REFUSING line" \
@@ -860,7 +872,7 @@ done
 
 # The absolute path aimed at one named file rather than at "somewhere
 # outside", so the canary assertions below are about that exact path.
-ZIPC_CANARY=$canary python3 "$ORACLE" craft abs-canary "$TMP/mal/can.zip" \
+ZIPC_CANARY=$canary craft abs-canary "$TMP/mal/can.zip" \
 	>/dev/null
 "$ZIPC" -Tf "$TMP/mal/can.zip" >/dev/null 2>"$TMP/mal/can.err"
 eq "malicious: an absolute path naming the canary is refused, exit 1" "$?" 1
@@ -880,7 +892,7 @@ eq "malicious: -T wrote nothing beside the archives at all" \
 # Both are unparseable archives rather than hostile members, and the
 # distinction is in the exit status a caller reads: 2 is "this file is not a
 # zip", 1 is "this zip has something in it I will not do".
-python3 "$ORACLE" craft empty-name "$TMP/mal/en.zip" >/dev/null
+craft empty-name "$TMP/mal/en.zip" >/dev/null
 "$ZIPC" -Tf "$TMP/mal/en.zip" >/dev/null 2>"$TMP/mal/en.err"
 eq "malicious: an empty member name exits 2" "$?" 2
 assert "malicious: ... saying the entry has an empty name" \
@@ -888,7 +900,7 @@ assert "malicious: ... saying the entry has an empty name" \
 assert "malicious: unzip -t accepts the empty name (known divergence)" \
 	unzip -tqq "$TMP/mal/en.zip"
 
-python3 "$ORACLE" craft nul "$TMP/mal/nul.zip" >/dev/null
+craft nul "$TMP/mal/nul.zip" >/dev/null
 "$ZIPC" -Tf "$TMP/mal/nul.zip" >/dev/null 2>"$TMP/mal/nul.err"
 eq "malicious: a NUL in the name exits 2" "$?" 2
 assert "malicious: ... saying the name has a NUL in it" \
@@ -899,7 +911,7 @@ assert "malicious: unzip -t accepts that one too (known divergence)" \
 # The backslash that does not escape.  Without this the rule could be
 # "refuse every backslash", which is safe and wrong: a backslash is an
 # ordinary character in a Unix filename and the suite would not notice.
-python3 "$ORACLE" craft backslash-ok "$TMP/mal/ok.zip" >/dev/null
+craft backslash-ok "$TMP/mal/ok.zip" >/dev/null
 "$ZIPC" -Tvf "$TMP/mal/ok.zip" >"$TMP/mal/ok.out" 2>"$TMP/mal/ok.err"
 eq "malicious: a backslash that does not escape is accepted, exit 0" "$?" 0
 eq "malicious: ... and its five bytes are tested" \
@@ -925,7 +937,7 @@ assert "malicious: unzip -t accepts it as well" unzip -tqq "$TMP/mal/ok.zip"
 # be "refuse every colon", and a colon is an ordinary character in a Unix
 # filename.
 colons=$(printf '%s\n' 12:30.log ab:cd.txt)
-python3 "$ORACLE" craft colon-ok "$TMP/mal/colon.zip" >/dev/null
+craft colon-ok "$TMP/mal/colon.zip" >/dev/null
 "$ZIPC" -Tvf "$TMP/mal/colon.zip" >"$TMP/mal/colon.out" 2>"$TMP/mal/colon.err"
 eq "malicious: a colon that is not a drive letter is accepted, exit 0" "$?" 0
 eq "malicious: ... and both names are tested" \
@@ -938,7 +950,7 @@ eq "malicious: ... and unzip extracts them under those names" \
 		LC_ALL=C sort)" "$colons"
 
 dots=$(printf '%s\n' ... ..a/b ..x a..b a/..b/c x..)
-python3 "$ORACLE" craft dots-ok "$TMP/mal/dots.zip" >/dev/null
+craft dots-ok "$TMP/mal/dots.zip" >/dev/null
 "$ZIPC" -Tvf "$TMP/mal/dots.zip" >"$TMP/mal/dots.out" 2>"$TMP/mal/dots.err"
 eq "malicious: six safe names containing \"..\" are accepted, exit 0" "$?" 0
 eq "malicious: ... and all six are tested under their own names" \
@@ -966,7 +978,7 @@ eq "malicious: ... under those names, none of them rewritten" \
 # already refuses one by its st_mode.  -T refuses one now as well: it is
 # what -x will be built on, and a refusal that only arrives with the
 # resolver is a refusal nothing can test today.
-python3 "$ORACLE" craft symlink "$TMP/mal/sl.zip" >/dev/null
+craft symlink "$TMP/mal/sl.zip" >/dev/null
 "$ZIPC" -Tf "$TMP/mal/sl.zip" >/dev/null 2>"$TMP/mal/sl.err"
 eq "symlink: a symlink member is refused, exit 1" "$?" 1
 assert "symlink: ... named as a symbolic link" \
@@ -983,7 +995,7 @@ eq "symlink: unzip creates the link, pointing out of the destination" \
 
 # The two-member attack: a symlink out of the destination, then a member
 # written through it.
-python3 "$ORACLE" craft symlink-dir "$TMP/mal/sld.zip" >/dev/null
+craft symlink-dir "$TMP/mal/sld.zip" >/dev/null
 "$ZIPC" -Tvf "$TMP/mal/sld.zip" >"$TMP/mal/sld.out" 2>"$TMP/mal/sld.err"
 eq "symlink: the link in the two-member attack is refused, exit 1" "$?" 1
 assert "symlink: ... named as a symbolic link too" \
@@ -1006,7 +1018,7 @@ eq "symlink: ... having written nothing beside the destination" \
 # The accept direction: the same bits with a DOS host byte, where they are
 # not a st_mode at all.  Refusing on the bits alone would refuse an archive
 # for a coincidence, and unzip agrees that this one is an ordinary file.
-python3 "$ORACLE" craft symlink-dos "$TMP/mal/sldos.zip" >/dev/null
+craft symlink-dos "$TMP/mal/sldos.zip" >/dev/null
 "$ZIPC" -Tvf "$TMP/mal/sldos.zip" >"$TMP/mal/sldos.out" 2>"$TMP/mal/sldos.err"
 eq "symlink: the same bits under a DOS host byte are accepted, exit 0" "$?" 0
 eq "symlink: ... and the member's eleven bytes are tested" \
@@ -1030,7 +1042,7 @@ refute "symlink: ... and unzip extracts it as a file, not a link" \
 # leaves external_attr at 0 for a bare ZipInfo, so most of the forges in
 # this suite carry no mode at all and S_IFMT reads as 0 on every one of
 # them.
-python3 "$ORACLE" craft modes-ok "$TMP/mal/modes.zip" >/dev/null
+craft modes-ok "$TMP/mal/modes.zip" >/dev/null
 "$ZIPC" -Tvf "$TMP/mal/modes.zip" >"$TMP/mal/modes.out" 2>"$TMP/mal/modes.err"
 eq "modes: a member with no mode, a fifo's or a socket's is accepted, exit 0" \
 	"$?" 0
@@ -1664,7 +1676,7 @@ xok sldos 1		# S_IFLNK bits under a DOS host byte
 # partial copy of the directory in the prefix with a whole copy after it, so
 # the member list repeats, and 28 of those extractions exit 1 for this
 # reason and not because anything is wrong with them.
-python3 "$ORACLE" craft dupname "$TMP/dup.zip" >/dev/null 2>&1
+craft dupname "$TMP/dup.zip" >/dev/null 2>&1
 assert "dupname: unzip -t accepts it" unzip -tqq "$TMP/dup.zip"
 eq "dupname: zipfile testzip finds no bad member either" \
 	"$(python3 "$ORACLE" testzip "$TMP/dup.zip")" OK
@@ -1735,6 +1747,12 @@ eq "-t still exits 0" "$?" 0
 "$ZIPC" -Tf "$TMP/d9.zip" >/dev/null 2>&1
 eq "-T still exits 0" "$?" 0
 
+# The forge roster, compared against what this run actually invoked.
+python3 "$ORACLE" crafts | LC_ALL=C sort >"$TMP/crafts.all"
+LC_ALL=C sort -u "$TMP/crafted" >"$TMP/crafts.used"
+dfne "harness: every forge oracle.py offers was invoked by this run" \
+	"$TMP/crafts.all" "$TMP/crafts.used"
+
 # --------------------------------------------------------------------- #
 # How many assertions this run actually made                            #
 # --------------------------------------------------------------------- #
@@ -1750,7 +1768,7 @@ eq "-T still exits 0" "$?" 0
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 393
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 394
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1808,8 +1826,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# directories.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 156 of these, and no more" \
-		"$selfpass" 156
+	eq "harness: the stand-in run passes 157 of these, and no more" \
+		"$selfpass" 157
 fi
 
 echo

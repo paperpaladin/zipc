@@ -97,7 +97,7 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 396 assertions, 156 pass against a stand-in that prints nothing and
+Of the 397 assertions, 157 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 ## Hard invariant
@@ -623,4 +623,10 @@ are only ever invoked by `t/run.sh`.
       splice at the directory offset writing the corpus back to a tree
       diff -r calls identical.
       So item 17 is closed.
+      also done: all 36 forges oracle.py offers are invoked by the run, and
+      the set is diffed against the set the module lists rather than counted
+      by hand. Four had sat uncalled for weeks and the plan had claimed each
+      one's property as covered. Nothing was uncalled this time, which is
+      the result: the check is there so the next addition cannot be. Watched
+      red by adding a forge and calling it from nowhere.
 - [ ] README

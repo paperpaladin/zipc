@@ -105,16 +105,16 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **396 passed, 0 failed**, and then `make overread`, which is
+`make test`: **397 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **156 of the 394
-assertions pass against it**. Those 156 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **157 of the 395
+assertions pass against it**. Those 157 are not reading zipc:
 
-- 83 are facts about the oracles alone. `unzip -t` accepting an archive
+- 84 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
@@ -135,6 +135,16 @@ archive there both sides were 0 and the comparison beside it was a `diff
 -r` of two empty directories. `sqlr` counted 52
 of its 194 "agreements with SQLite" without ever invoking the program under
 test; they were preconditions on the oracle, and nothing said so.
+
+All 36 forges `t/oracle.py` offers are invoked by the suite, and that is
+checked rather than counted by hand: each is called through a wrapper that
+records the tag, and the set is diffed at the end against the set the forge
+module lists. Four of them had sat uncalled for weeks -- `crc-bad`,
+`bomb-declared`, `bomb-lying` and the round-trip tree -- and each time this
+README or `PLAN.md` described the property they exist to check as covered.
+The comparison is made at run time and not by grepping this file, because a
+list read out of the harness agrees with the harness whether or not the call
+ran. Watched red by adding a forge and calling it from nowhere.
 
 13 mutations were planted in the write side and all 13 turned the suite
 red: a zeroed CRC, a directory member without its trailing slash, an EOCD
