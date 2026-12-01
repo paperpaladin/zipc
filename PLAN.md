@@ -413,7 +413,7 @@ are only ever invoked by `t/run.sh`.
       not its value. 1029:1, 376:1 and a member under the floor leave every
       setting from 2:1 to 1028:1 refusing and accepting the same archives:
       measured, with RATIO_CAP set to 2 and nothing else touched, 381 passed
-      and 0 failed, while a 2:1 cap refuses any member over 8 MiB that does
+      and 0 failed, the whole suite at that commit, while a 2:1 cap refuses any member over 8 MiB that does
       not halve. Two 16 MiB members, urandom and zeros mixed to aim either
       side of the cap and landing at 44:1 and 54:1, now bracket it: 4
       assertions go red at 2:1 and 3 at 100:1. That pins it to 44..54 and
@@ -422,7 +422,8 @@ are only ever invoked by `t/run.sh`.
       cannot close it. It is pinned from below at bomb-ratio's 64 MiB, which
       has to reach the ratio check rather than being refused on the total,
       and from above at bomb-total's 4 GiB; measured, with TOTAL_CAP set
-      from 2 GiB to 65 MiB, 397 passed and 0 failed. The per-member cap is
+      from 2 GiB to 65 MiB, 397 passed and 0 failed, the whole suite at that
+      commit. The per-member cap is
       narrower, 200 MiB to 3 GiB, because below 200 MiB bomb-total's members
       trip the wrong cap and the message assertion says so. Closing the
       first needs an archive declaring just under 2 GiB that must be

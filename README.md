@@ -317,8 +317,9 @@ refused, and the numbers are fixed rather than options.
 Those three fixtures are 1029:1, 376:1 and a member under the floor, so for
 a long time they pinned the cap's direction and not its value. Measured,
 with `RATIO_CAP` changed from 50 to 2 and nothing else touched: 381 passed,
-0 failed. A 2:1 cap refuses any member over 8 MiB that does not halve, which
-is most real data, and 381 assertions could not tell. There are now two
+0 failed, which was the whole suite at that commit. A 2:1 cap refuses any
+member over 8 MiB that does not halve, which is most real data, and all 381
+assertions passed anyway. There are now two
 members above the floor, 16 MiB each, urandom and zeros mixed to aim either
 side of the cap and landing at 44:1 and 54:1, with the sizes the forge
 achieved printed and asserted rather than assumed. The first must be
@@ -336,7 +337,7 @@ above it `bomb-declared`'s 3 GiB is accepted. The whole-archive cap is
 pinned only from below, at the 64 MiB of `bomb-ratio`, which must reach the
 ratio check rather than being refused on the total first. Measured, with
 `TOTAL_CAP` set from 2 GiB to 65 MiB and nothing else touched: 397 passed, 0
-failed. Closing that would need an archive declaring just under 2 GiB that
+failed, the whole suite as it stood at that commit. Closing that would need an archive declaring just under 2 GiB that
 has to be ACCEPTED, and to clear the ratio check on the way it would need
 about 40 MB of real compressed data in it. No fixture that size is going
 into this repository, so the gap is stated instead.
