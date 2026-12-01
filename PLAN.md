@@ -5,8 +5,8 @@
 `zipc` is a ZIP archive reader and writer: one C11 file, no libraries, no
 shelling out.
 
-As of the last commit the write side stores and does not deflate, and
-nothing extracts to disk. This section describes the finished tool, the
+As of the last commit the write side stores and does not deflate. This
+section describes the finished tool, the
 thing a plan is for; "Status, as of the last commit" below says what the
 binary actually does, and the binary itself refuses the unimplemented modes
 instead of accepting them silently. The pointer is here because this was
@@ -23,7 +23,8 @@ zipc -c|-t|-T|-x [-v] [-0] [-D] [-Z] [-f ARCHIVE] [-C DIR] [PATH...]
   output can be diffed against `zipinfo -v`.
 * `-T` tests it: every member is decompressed and its CRC-32 checked, nothing
   is written. This is `unzip -t`.
-* `-x` extracts it.
+* `-x` extracts it, refusing rather than overwriting anything already in
+  the destination.
 * `-f FILE` names the archive; `-` or omitted means stdin/stdout.
 * `-C DIR` is the extraction destination.
 * `-0` stores instead of deflating. Without it, members are deflated and each
