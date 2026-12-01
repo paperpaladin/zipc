@@ -115,16 +115,16 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **397 passed, 0 failed**, and then `make overread`, which is
+`make test`: **401 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **157 of the 395
-assertions pass against it**. Those 157 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **159 of the 399
+assertions pass against it**. Those 159 are not reading zipc:
 
-- 84 are facts about the oracles alone. `unzip -t` accepting an archive
+- 86 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
@@ -347,6 +347,14 @@ size against the local file header's. An archive whose directory says
 `unzip -t` and by `zipfile`, and refused by `zipc -T`. That is invariant 1:
 zipc extracts using the directory, so a directory that disagrees with the
 member is a refusal and not a warning.
+
+Both disagreement fixtures are run through `-x` as well, which is the mode
+the invariant is about: nothing is written for either. `unzip` warns about
+the size one and extracts the member with exit 1, and on the name one says
+it is "continuing with the central filename version" and exits 0, which is
+the same choice zipc makes about which header to believe. It writes the
+file afterwards; zipc does not. With the disagreement check deleted, 6
+assertions go red and one of them is the extraction.
 
 ## What it refuses to read
 

@@ -98,7 +98,7 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 397 assertions, 157 pass against a stand-in that prints nothing and
+Of the 401 assertions, 159 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 ## Hard invariant
@@ -257,6 +257,13 @@ are only ever invoked by `t/run.sh`.
       closed them, which is why this item was picked up a second time.
 - [x] local file headers, and the disagreement check against the central dir
       done in 472c998
+      also done: both disagreement fixtures under -x, which is the mode
+      invariant 1 is about. Neither writes anything. unzip extracts the
+      member in both cases, exit 1 on the size disagreement and 0 on the
+      name one, where it says it is continuing with the central directory's
+      name, which is the same choice zipc makes about which header to
+      believe; it writes the file afterwards. With the disagreement check
+      deleted, 6 assertions go red and one is the extraction.
 - [x] stored extraction
       done in 9bcac44
 - [x] deflate extraction, decoder vendored from ../inflate

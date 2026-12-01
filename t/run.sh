@@ -292,6 +292,26 @@ eq "local header: a name disagreement exits 1" "$?" 1
 assert "local header: ... and is reported as a refusal" \
 	grep -q 'REFUSING.*names a different member' "$TMP/ln.err"
 
+# The same two under -x, which is the mode invariant 1 is actually about: a
+# disagreement between the two headers is a refusal to WRITE, and nothing
+# lands.  Both oracles keep going.  unzip warns on the size one and extracts
+# the member, exit 1, and on the name one it says it is "continuing with the
+# central filename version" and exits 0, which is the choice invariant 1
+# makes as well -- it just does not write the file afterwards.  Checked here
+# rather than in section 8 because the fixtures and the rule are here, and
+# because the -T assertions above cannot see a write either way.
+for case in ld:'a size' ln:'a name'; do
+	tag=${case%%:*}; what=${case#*:}
+	rm -rf "$TMP/x$tag" "$TMP/u$tag"
+	mkdir -p "$TMP/x$tag" "$TMP/u$tag"
+	"$ZIPC" -x -C "$TMP/x$tag" -f "$TMP/$tag.zip" >/dev/null 2>&1
+	eq "-x: $what disagreement is exit 1 with nothing written" \
+		"$? $(find "$TMP/x$tag" -mindepth 1 | wc -l)" "1 0"
+	unzip -qq -o -d "$TMP/u$tag" "$TMP/$tag.zip" >/dev/null 2>&1
+	eq "-x: ... where unzip writes the member anyway (known divergence)" \
+		"$(find "$TMP/u$tag" -type f | wc -l)" 1
+done
+
 # A local header offset pointing outside the archive, and one pointing at
 # the wrong signature: structural, so exit 2 rather than a skipped member.
 python3 "$ORACLE" corrupt-local-off "$TMP/cd9.zip" "$TMP/loff.zip" >/dev/null
@@ -1768,7 +1788,7 @@ dfne "harness: every forge oracle.py offers was invoked by this run" \
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 394
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 398
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1826,8 +1846,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# directories.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 157 of these, and no more" \
-		"$selfpass" 157
+	eq "harness: the stand-in run passes 159 of these, and no more" \
+		"$selfpass" 159
 fi
 
 echo
