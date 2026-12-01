@@ -71,6 +71,11 @@ implemented.
   `w/a` when it reaches either, while a plain sort puts `a..b` first. The
   suite compared against a plain sort until the corpus gained a name that
   could tell the two apart, and it now requires the corpus to hold one.
+- **Timestamps on extract.** A member's DOS date and time is read, listed
+  and diffed against `zipinfo`, and `-x` does not put it back on the file it
+  writes. `unzip` does, so the two trees differ in mtime and `diff -r` does
+  not look at mtime, which is why this is written down here rather than
+  caught by a check.
 - **Nothing we write is deflated**, so the stored path is the only one the
   round trip exercises. The 300 KB of urandom and the 1.6 MB of repeating
   text in the corpus are there for the deflater that is next.
@@ -84,6 +89,11 @@ Reading, over archives written by Info-ZIP's `zip` at every compression
 level and by Python's `zipfile`:
 
 - `unzip -t`: against `zipc -T`, member by member, CRC by CRC.
+- `unzip` extracting: against `zipc -x`, by `diff -r` over two destinations,
+  for `zip -0`, `zip -1`, `zip -9`, `zipfile` stored, `zipfile` deflated,
+  `zipfile`'s data-descriptor archive and zipc's own. The file count is
+  asserted against a literal beside each archive and against `unzip -Z1`'s
+  in one assertion, because a `diff -r` of two empty directories is clean.
 - `zipinfo -v`: against `zipc -tv`, and that is why the long form prints
   method, sizes, ratio, CRC-32, DOS date/time and local-header offset in a
   diffable layout.

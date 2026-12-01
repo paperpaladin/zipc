@@ -203,7 +203,12 @@ are only ever invoked by `t/run.sh`.
   its index at the end and the design does not pretend otherwise.
 * Unicode path flags (bit 11) and the `up`/`ux` extra fields. Names are
   stored and read as bytes.
-* Preserving ownership, or any permission bits beyond the 0777 set.
+* Preserving ownership, or any permission bits beyond the 0777 set. Nor a
+  member's mtime on extract: the DOS date and time is read, listed and
+  diffed against zipinfo, and -x leaves the file with the time it was
+  written. unzip restores it, and `diff -r` does not compare mtimes, so no
+  check here can see the difference; the README says so rather than the
+  suite implying otherwise.
 * Being fast. One hash-chain match finder, one Huffman pass per 32 KB block.
 
 ## Commit sequence
