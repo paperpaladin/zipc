@@ -22,6 +22,13 @@ mkdir -p "$TMP"
 
 pass=0
 fail=0
+# Every diagnostic any zipc invocation below emits, appended here by zipc
+# itself: the format string or the refusal reason rather than the rendered
+# line, so section 9 can compare them against the literals in zipc.c by
+# string equality.  Created empty so that a run which provokes none of them
+# reports 0 rather than failing to open the file.
+export ZIPC_DIAGLOG=$TMP/diag.log
+: >"$ZIPC_DIAGLOG"
 # Every forge t/oracle.py offers has to be used by this file.  Four of them
 # sat uncalled for weeks -- crc-bad, bomb-declared, bomb-lying and the
 # round-trip tree -- and each time PLAN.md claimed the suite covered what
@@ -1774,6 +1781,37 @@ dfne "harness: every forge oracle.py offers was invoked by this run" \
 	"$TMP/crafts.all" "$TMP/crafts.used"
 
 # --------------------------------------------------------------------- #
+# 9. every diagnostic zipc can print, against the ones it printed       #
+# --------------------------------------------------------------------- #
+# The counts above are of assertions this file made.  Nothing in them says
+# anything about the refusals in zipc.c that no fixture here reaches, because
+# an error path nothing provokes is not a failing assertion, it is an absent
+# one.  sqlr read its own error formats out of its source and found 28 of 68
+# reached: forty paths compiled and never executed by 11,982 invocations,
+# five bounds checks with no file aimed at them and two guards that could not
+# fire at any input.  This is that measurement for zipc.
+#
+# t/diag.py extracts the message argument of die, bad, warn_ and refuse and
+# every reason a function returns, and compares them against the log.  Its
+# exit status is about itself: nonzero if the log holds a message that is in
+# no inventory entry, which means the extraction missed a site and the
+# denominator is wrong.
+if python3 "$HERE/diag.py" "$ROOT/zipc.c" "$ZIPC_DIAGLOG" >"$TMP/diag.out" 2>&1
+then ok "harness: every message in the log is one diag.py found in zipc.c"
+else no "harness: diag.py saw a message it did not find in zipc.c"
+     sed -n '/EXTRACTION MISSED/p' "$TMP/diag.out"
+fi
+# Both numbers against literals.  The second one moves when zipc.c gains or
+# loses a diagnostic, which is the moment to ask whether the new one has a
+# fixture; the first is the thing being measured and goes UP as fixtures are
+# aimed at the unprovoked ones.  Two messages are nothing but conversions
+# ("%s: %s" at seven sites) and are in neither number, since no log line can
+# say which site printed one.
+diagline=$(tail -1 "$TMP/diag.out")
+eq "zipc.c can print 75 distinct diagnostics" "$(echo "$diagline" | cut -d' ' -f3)" 75
+eq "this run provoked 32 of them" "$(echo "$diagline" | cut -d' ' -f2)" 32
+
+# --------------------------------------------------------------------- #
 # How many assertions this run actually made                            #
 # --------------------------------------------------------------------- #
 # Against a literal, because a harness cannot otherwise tell a run that
@@ -1788,7 +1826,7 @@ dfne "harness: every forge oracle.py offers was invoked by this run" \
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 398
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 401
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1844,10 +1882,16 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# over w.zip came from `unzip -Z1` on an archive zipc had written, so
 	# with no archive there it was 0 = 0 and the diff was over two empty
 	# directories.
+	#
+	# 159 -> 161 with section 9, and both of the two are honest: the size
+	# of zipc.c's diagnostic inventory is a fact about the source, and
+	# nothing in the log contradicting it is a fact about an empty log.
+	# The third assertion there, the one counting what this run provoked,
+	# is 0 against the stand-in and goes red.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 159 of these, and no more" \
-		"$selfpass" 159
+	eq "harness: the stand-in run passes 161 of these, and no more" \
+		"$selfpass" 161
 fi
 
 echo

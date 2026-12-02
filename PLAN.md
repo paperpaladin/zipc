@@ -98,8 +98,12 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 401 assertions, 159 pass against a stand-in that prints nothing and
+Of the 404 assertions, 161 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
+
+32 of the 75 distinct diagnostics zipc.c can print are provoked by the run.
+Section 9 measures that and asserts both numbers; the forty-three that are
+not provoked are broken down in the README.
 
 ## Hard invariant
 
@@ -654,4 +658,41 @@ are only ever invoked by `t/run.sh`.
       one's property as covered. Nothing was uncalled this time, which is
       the result: the check is there so the next addition cannot be. Watched
       red by adding a forge and calling it from nowhere.
+- [ ] every refusal zipc can emit, against the ones the suite provokes
+      why: a refusal nothing provokes is not a failing assertion, it is an
+      absent one, so no count this suite prints can report it. sqlr read
+      every error format out of its own source and found 28 of 68 reached:
+      forty error paths compiled and never executed by 11,982 invocations,
+      five bounds checks with no file aimed at them and two guards that
+      could not fire at any input. Ten of the eighteen defects recorded in
+      this file were in the harness, and this is the class of harness defect
+      that a passing run cannot show.
+      landed: the measurement. Every diagnostic goes through die, bad, warn_
+      or refuse, and each appends the format string or the refusal reason to
+      $ZIPC_DIAGLOG when the environment names a file. t/diag.py pulls the
+      message argument of those four out of zipc.c, plus every reason a
+      function returns, and diffs the sets. The three direct fprintf(stderr)
+      diagnostics were converted to warn_ so that the four reporters are the
+      whole of it.
+      found: 32 of 75, over a log holding 2,003 messages, so the forty-three
+      that are missing are paths the corpus does not reach rather than a
+      thin run. Twenty-one are the DEFLATE decoder's and nine are structural
+      refusals in the directory and local-header parsers, which a cut
+      archive cannot reach because the backwards scan refuses it first.
+      found: two guards cannot fire at any input. unsafe_name's "empty name"
+      is unreachable because read_cd rejects a zero-length name with exit 2
+      before the name rule runs, and on the write side a name is built from
+      a path that was opened. "member name longer than 65535 bytes" needs a
+      64 KB name where PATH_MAX caps a path at 4096. Both checks are
+      correct; neither is testable, and saying so is worth more than a
+      fixture that cannot be built.
+      watched red both ways: a `bad()` added under `if (0)` moves the
+      denominator to 76 and fails 2, and dlog() returning early moves the
+      numerator to 0 and fails 1. diag.py's own exit status is the third
+      direction: a log line matching no inventory entry means the
+      extraction missed a site, which was watched by appending one by hand.
+      remains: the forty-three. The ones with a fixture worth writing are
+      the decoder's, the parser bounds, the two header disagreements, and
+      the handful of command-line and write-side refusals; the next items
+      take them in that order.
 - [ ] README

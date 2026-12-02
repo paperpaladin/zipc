@@ -35,11 +35,34 @@ static int failures;		/* something was refused or skipped: exit 1 */
 static volatile uint8_t plant_sink;
 #endif
 
+/* $ZIPC_DIAGLOG names a file every diagnostic below is appended to, one per
+ * line, so the suite can compare the messages a run provoked against the
+ * messages this file is able to print.  What is logged is the format string
+ * or the reason, not the rendered line, so the comparison against the
+ * literals in this source is string equality and not a regex.  Unset in
+ * ordinary use, where this returns at the first line.
+ *
+ * sqlr did the same thing by reading its own error formats out of its source
+ * and found 28 of 68 reached: forty error paths compiled and never executed
+ * by 11,982 invocations.  t/diag.py is the other half of this. */
+static void dlog(const char *s)
+{
+	const char *f = getenv("ZIPC_DIAGLOG");
+	if (!f)
+		return;
+	FILE *g = fopen(f, "a");
+	if (!g)
+		return;
+	fprintf(g, "%s\n", s);
+	fclose(g);
+}
+
 /* shortcut: die() exits without freeing, so LeakSanitizer flags it.  Only
  * out-of-memory, write-error and cap-exceeded paths reach it, none of which
  * has a useful recovery; wire the buffers to atexit if that ever matters. */
 static void die(const char *m)
 {
+	dlog(m);
 	fprintf(stderr, "%s: %s\n", prog, m);
 	exit(1);
 }
@@ -49,6 +72,7 @@ static void die(const char *m)
 static void bad(const char *fmt, ...)
 {
 	va_list ap;
+	dlog(fmt);
 	va_start(ap, fmt);
 	fprintf(stderr, "%s: ", prog);
 	vfprintf(stderr, fmt, ap);
@@ -60,6 +84,7 @@ static void bad(const char *fmt, ...)
 static void warn_(const char *fmt, ...)
 {
 	va_list ap;
+	dlog(fmt);
 	va_start(ap, fmt);
 	fprintf(stderr, "%s: ", prog);
 	vfprintf(stderr, fmt, ap);
@@ -69,6 +94,7 @@ static void warn_(const char *fmt, ...)
 
 static void refuse(const char *path, const char *why)
 {
+	dlog(why);		/* the reason, not this function's own wrapper */
 	fprintf(stderr, "%s: REFUSING unsafe member %s: %s\n", prog, path, why);
 	failures++;
 }
@@ -1044,13 +1070,13 @@ static uint64_t member_data(const Ent *t)
 	 * real values follow the data.  Without it, they must agree. */
 	if (!(t->flags & F_DATADESC) &&
 	    (loc.csize != t->csize || loc.usize != t->usize || lcrc != t->crc)) {
-		fprintf(stderr, "%s: %s: local header says crc %08x csize %llu "
-			"usize %llu, central directory says crc %08x csize %llu "
-			"usize %llu -- using the central directory\n",
-			prog, t->name, lcrc, (unsigned long long)loc.csize,
-			(unsigned long long)loc.usize, t->crc,
-			(unsigned long long)t->csize,
-			(unsigned long long)t->usize);
+		warn_("%s: local header says crc %08x csize %llu "
+		      "usize %llu, central directory says crc %08x csize %llu "
+		      "usize %llu -- using the central directory",
+		      t->name, lcrc, (unsigned long long)loc.csize,
+		      (unsigned long long)loc.usize, t->crc,
+		      (unsigned long long)t->csize,
+		      (unsigned long long)t->usize);
 		failures++;
 		return UINT64_MAX;
 	}
@@ -1290,8 +1316,8 @@ static void nozip64(int over, const char *what)
 {
 	if (!over)
 		return;
-	fprintf(stderr, "%s: %s needs Zip64, which is not implemented yet "
-	        "(PLAN item 14)\n", prog, what);
+	warn_("%s needs Zip64, which is not implemented yet (PLAN item 14)",
+	      what);
 	exit(3);
 }
 
@@ -1760,8 +1786,8 @@ int main(int argc, char **argv)
 		 * refuses instead of quietly producing an archive several
 		 * times the size the caller asked for. */
 		if (!store) {
-			fprintf(stderr, "zipc: deflating is not implemented "
-			        "yet (PLAN item 12); pass -0 to store\n");
+			warn_("deflating is not implemented yet "
+			      "(PLAN item 12); pass -0 to store");
 			return 3;
 		}
 		if (i >= argc)
@@ -1830,6 +1856,10 @@ int main(int argc, char **argv)
 				continue;	/* -x: the loop below */
 			const char *why = member_bytes(&v[k], off, &o);
 			if (why) {
+				/* The reason as well as the format: it is one
+				 * of thirty literals the decoder can return
+				 * and warn_ only sees "%s: %s". */
+				dlog(why);
 				warn_("%s: %s", v[k].name, why);
 				failures++;
 				continue;

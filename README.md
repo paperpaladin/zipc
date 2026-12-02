@@ -115,19 +115,24 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **401 passed, 0 failed**, and then `make overread`, which is
+`make test`: **404 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **159 of the 399
-assertions pass against it**. Those 159 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **161 of the 402
+assertions pass against it**. Those 161 are not reading zipc:
 
 - 86 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
+- 2 are facts about `zipc.c` rather than about the binary: how many distinct
+  diagnostics the source holds, and that nothing in the log is a message the
+  inventory does not know. Both are read off the file, so a stand-in that
+  never runs satisfies them; the third assertion in that section, the count
+  of what the run provoked, is 0 against it and goes red.
 - 68 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
@@ -480,6 +485,53 @@ about an archive is worse than no answer:
 The whole archive is read into memory. That format puts its index at the end,
 so streaming would be a pretence; `PLAN.md` says so instead of implying
 otherwise.
+
+## How many of those refusals the suite provokes
+
+**32 of 75.** Forty-three messages zipc.c can print were not printed once by
+the whole run.
+
+Every diagnostic goes through `die`, `bad`, `warn_` or `refuse`, and each of
+those appends what it is about to print to `$ZIPC_DIAGLOG` when the
+environment names a file: the format string, or the refusal reason, rather
+than the rendered line, so the comparison against the literals in the source
+is string equality. `t/diag.py` pulls the message argument of those four out
+of `zipc.c`, plus every reason a function returns, and diffs the two sets.
+Section 9 of the suite asserts both numbers against literals, and the
+denominator moving is the moment to ask whether the new message has a fixture.
+
+The log held 2,003 messages on the run that first measured this, so the
+forty-three are not a thin run: they are paths nothing in the corpus reaches.
+Two messages are nothing but conversions, `"%s: %s"` at seven sites and
+`"%s: %s: %s"` at two, and are in neither number because no log line can say
+which site printed one.
+
+`sqlr` did this first and found 28 of its 68 error formats reached, with five
+bounds checks that had no file aimed at them. zipc's unreached set is the
+same shape. Twenty-one of the forty-three are the DEFLATE decoder's, which
+only a corrupt compressed stream reaches, and every deflated member in the
+corpus is one `zip` or `zipfile` wrote correctly; a twenty-second, trailing
+bytes after the end of a stream, is the same gap one level up. Nine are
+structural refusals in the central-directory, Zip64 and local-header
+parsers, which need a forged field rather than a cut archive, since a cut is
+refused by the backwards scan before any of them is reached. Two are the
+header-disagreement cases invariant 1 is about, for the compression method
+and the data-descriptor flag, where only the compressed size and the name
+have a forge. Three are failures of the machine rather than of the archive:
+`write failed` at four sites, `read:` and `out of memory`. The rest are five
+command-line and write-side refusals with no case aimed at them.
+
+Two cannot fire at any input, which is worth more than a fixture would be:
+
+- `unsafe_name`'s "empty name" is unreachable from `-T` and `-x`, because
+  `read_cd` rejects a directory entry with a zero-length name with exit 2
+  before there is a member to run the name rule over, and on the write side
+  a name is built from a path that was opened, so it has at least one
+  character in it.
+- "member name longer than 65535 bytes" needs a name over 64 KB, and a name
+  on the write side is a path `lstat` succeeded on, which `PATH_MAX` caps at
+  4096. The field is 16 bits and the check is correct; nothing this program
+  can be handed reaches it.
 
 ## Still to come
 
