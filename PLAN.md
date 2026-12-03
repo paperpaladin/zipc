@@ -98,7 +98,7 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 427 assertions, 166 pass against a stand-in that prints nothing and
+Of the 440 assertions, 176 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 60 of the 75 distinct diagnostics zipc.c can print are provoked by the run.
@@ -379,6 +379,39 @@ are only ever invoked by `t/run.sh`.
       followed. That is the only part of invariant 2 where Info-ZIP writes
       outside the destination it was given.
       So invariant 2 is closed on both sides.
+      landed: the deferred directory pass, in section 8e, which is the last
+      operation extraction performs on a component and is separated from the
+      descent that decided the component was safe. tarx found GNU tar's
+      defect in that gap: through a pipe the harness chooses when a member's
+      data arrives, a directory can be swapped for a symlink while tar is
+      blocked on bytes, and the deferred chmod follows it, taking a
+      directory outside the destination from 0777 to the archive's 0700 at
+      exit 0. Section 8a plants a symlink at a component FILE members walk
+      through; 8e plants one where a DIRECTORY member's own path lands and
+      checks the mode of the thing outside.
+      found: zipc has no such window, and a syscall trace is what says so
+      rather than a reading of the code. An extraction makes sixteen calls
+      that take a name, two of them paths (the archive and the
+      destination) and the rest relative to a descriptor under O_NOFOLLOW;
+      the deferred pass descends again from the destination fd and calls
+      fchmod on the descriptor it arrives at. The trace is in the README.
+      The pipe that opened tar's window cannot open one here: the whole
+      archive is read before anything is written, which the truncation
+      sweep's 969 cuts already check by writing nothing.
+      found: unzip is half of GNU tar on this shape. It follows the link,
+      writes the member outside and creates the intermediate component out
+      there, exit 0 and silent, but it does NOT chmod the directory
+      outside, because it applies a directory member's mode only to a
+      directory it created itself. Both halves are asserted.
+      watched red: with O_NOFOLLOW dropped from descend(), 14 assertions go
+      red and the directory outside the destination goes from 0777 to 0700,
+      which is tar's defect reproduced here as a plant. With fchmod(dfd)
+      replaced by fchmodat(destfd, name), 2 go red and both are greps over
+      zipc.c: every behavioural assertion passes, because telling the two
+      apart needs a rename inside a window a few microseconds wide. The
+      fd-versus-name property is therefore guarded by a grep and measured
+      by the trace, and the README says so instead of implying a check
+      covers it.
 - [x] the zip bomb caps
       done: the declared-size caps are in, 1 GiB per member and 2 GiB
       over the archive, checked over the whole central directory before

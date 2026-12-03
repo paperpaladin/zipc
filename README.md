@@ -115,14 +115,14 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **427 passed, 0 failed**, and then `make overread`, which is
+`make test`: **440 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **166 of the 425
-assertions pass against it**. Those 166 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **176 of the 438
+assertions pass against it**. Those 176 are not reading zipc:
 
 - 86 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
@@ -138,7 +138,7 @@ assertions pass against it**. Those 166 are not reading zipc:
   "every run exits 0 or 1", which a program that always exits 0 satisfies.
   That last one is paired with the count of how many it accepted, which is 3
   against zipc and 882 against the stand-in.
-- 68 pass because doing nothing is indistinguishable from the right answer:
+- 78 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
   destination going untouched. Each
@@ -442,6 +442,69 @@ component only when the link points at a file, where the descent fails with
 ENOTDIR for reasons that have nothing to do with symlinks. At the leaf it is
 safe, by unlinking the name before it creates it, so the link is replaced
 rather than followed.
+
+## The window between deciding a component is safe and the last write to it
+
+There is none, and what establishes that is a syscall trace rather than a
+reading of the code. A directory member's mode is applied after every file
+has been written, since a mode with no write bit in it would otherwise stop
+the members inside being created, so the last operation on a component
+happens long after the descent that decided it was safe. `tarx` found GNU
+tar's defect in exactly that gap: fed an archive through a pipe, the harness
+decides when a member's data arrives, so a directory can be swapped for a
+symlink while tar is blocked on bytes, and the deferred `chmod` at the end
+follows it. Measured there, a directory outside the destination went from
+0777 to the archive's 0700, exit 0, no diagnostic.
+
+An extraction of a two-level archive with a 0700 directory member makes
+sixteen syscalls that take a name. Two of them are paths: the archive, and
+the destination. Every other one is relative to a descriptor:
+
+```
+openat(AT_FDCWD, "st/b.zip", O_RDONLY)
+mkdir("st/d", 0777)
+openat(AT_FDCWD, "st/d", O_RDONLY|O_DIRECTORY)
+mkdirat(4, "s", 0777)
+openat(4, "s", O_RDONLY|O_NOFOLLOW|O_DIRECTORY)
+mkdirat(5, "deep", 0777)
+openat(5, "deep", O_RDONLY|O_NOFOLLOW|O_DIRECTORY)
+openat(4, "x.txt", O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW, 0644)
+mkdirat(4, "s", 0777)                              <- the deferred pass
+openat(4, "s", O_RDONLY|O_NOFOLLOW|O_DIRECTORY)       starts again from
+fchmod(5, 0700)                                       the destination fd
+mkdirat(4, "s", 0777)
+openat(4, "s", O_RDONLY|O_NOFOLLOW|O_DIRECTORY)
+mkdirat(5, "deep", 0777)
+openat(5, "deep", O_RDONLY|O_NOFOLLOW|O_DIRECTORY)
+fchmod(4, 0755)
+```
+
+The deferred pass does not remember the descriptor from the first pass and
+does not resolve a path either: it descends again, under `O_NOFOLLOW` each
+time, and the mode goes on with `fchmod` on the descriptor it arrived at. So
+a swap of a component for a symlink is refused if it happens before the
+descent and does nothing if it happens after, because `fchmod` names an
+inode and not a name. The destination's own `openat` carries no
+`O_NOFOLLOW`, deliberately: `-C DIR` is the caller's choice and may be a
+symlink.
+
+The pipe that opened tar's window does not open one here, for a reason that
+is already checked rather than argued: the whole archive is read before
+anything is written, so the truncation sweep's 969 cuts are each an
+extraction that writes nothing at all. A member is written only once the
+central directory and the member's own bytes are both in memory.
+
+Section 8e plants the symlink where a directory member's own path lands and
+checks the mode of the directory outside. With `O_NOFOLLOW` dropped from the
+descent, measured: 14 assertions go red and that directory outside the
+destination goes from 0777 to 0700, which is tar's defect reproduced in zipc
+as a plant. With the `fchmod` replaced by an `fchmodat` on the member's
+name, 2 assertions go red and both are greps over `zipc.c`: every
+behavioural assertion in the suite passes, because telling an `fchmodat` by
+name from an `fchmod` on a descriptor needs a rename inside a window a few
+microseconds wide. That is why the fd-versus-name property is guarded by a
+grep and measured by the trace above, and the README says so rather than
+implying a check covers it.
 
 ## What it refuses, deliberately
 

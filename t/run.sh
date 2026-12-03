@@ -1674,6 +1674,91 @@ eq "resolver: ... and a symlink no member names was left alone" \
 	"$(find "$TMP/esc/outside" -mindepth 1 | wc -l)" 1
 
 # --------------------------------------------------------------------- #
+# 8e. the deferred directory pass, and the mode it restores             #
+# --------------------------------------------------------------------- #
+# A directory member's mode is applied after every file has been written,
+# because a mode with no write bit in it would otherwise stop the members
+# inside being created.  So the last thing extraction does to a component is
+# separated from the descent that first decided the component was safe, and
+# that gap is where tarx found GNU tar's defect: fed an archive through a
+# pipe, the harness chooses when a member's data arrives, a directory can be
+# swapped for a symlink while tar is blocked on bytes, and tar's deferred
+# chmod follows the link.  Measured there: a directory outside the
+# destination went from 0777 to the archive's 0700, exit 0, no diagnostic.
+#
+# zipc's deferred pass descends again from the destination fd, with the same
+# mkdirat and openat under O_NOFOLLOW the first pass uses, and then calls
+# fchmod on the descriptor.  Nothing in it names a path.  Section 8a plants
+# a symlink at a component that FILE members walk through; this plants one
+# where a DIRECTORY member's own path lands, and checks the mode of the
+# thing outside, which is the half tar got wrong.
+mkdir -p "$TMP/dm/t/s/deep" "$TMP/dm/outside"
+printf 'inner\n' >"$TMP/dm/t/s/deep/x.txt"
+chmod 700 "$TMP/dm/t/s"
+(cd "$TMP/dm/t" && zip -q -0 -r "$TMP/dm.zip" s)
+chmod 755 "$TMP/dm/t/s"
+chmod 777 "$TMP/dm/outside"
+# zipinfo's own reading of the member, so the fixture is confirmed by an
+# oracle rather than by the chmod above having worked.
+eq "deferred: the archive's directory member carries mode 700" \
+	"$(unzip -Z "$TMP/dm.zip" 's/' | awk 'NR==1{print $1}')" "drwx------"
+dm_abs=$(cd "$TMP/dm" && pwd)
+rm -rf "$TMP/dm/dest"; mkdir -p "$TMP/dm/dest"
+ln -s "$dm_abs/outside" "$TMP/dm/dest/s"
+"$ZIPC" -x -C "$TMP/dm/dest" -f "$TMP/dm.zip" >/dev/null 2>"$TMP/dm.err"
+eq "deferred: a symlink where a directory member lands is refused, exit 1" \
+	"$?" 1
+eq "deferred: ... the directory member itself named in a REFUSING line" \
+	"$(grep -c 'REFUSING unsafe member s/:' "$TMP/dm.err")" 1
+# The assertion tar fails.  0777 going to 0700 here would mean the deferred
+# pass had resolved the name instead of using the descriptor it descended
+# with, or had followed the link on the way down.
+eq "deferred: ... the directory outside keeps its own mode" \
+	"$(stat -c %a "$TMP/dm/outside")" 777
+eq "deferred: ... and nothing was written into it" \
+	"$(find "$TMP/dm/outside" -mindepth 1 | wc -l)" 0
+eq "deferred: ... the link is still a link" \
+	"$(test -L "$TMP/dm/dest/s" && echo link)" link
+# unzip on the same shape, which is where Info-ZIP is half of GNU tar.  It
+# follows the link and writes the file outside, and it creates the
+# intermediate component out there too, which tar also does.  It does NOT
+# chmod the directory, because it applies a directory member's mode only to
+# a directory it created itself -- so the mode half of tar's defect is
+# absent here while the writing half is present.
+rm -rf "$TMP/dm/uz" "$TMP/dm/uzout"
+mkdir -p "$TMP/dm/uz" "$TMP/dm/uzout"
+chmod 777 "$TMP/dm/uzout"
+ln -s "$dm_abs/uzout" "$TMP/dm/uz/s"
+assert "deferred: unzip follows it and exits 0 (known divergence)" \
+	unzip -qq -o -d "$TMP/dm/uz" "$TMP/dm.zip"
+eq "deferred: ... writing the member and its parent outside" \
+	"$(find "$TMP/dm/uzout" | sed "s|$TMP/dm/uzout||" | LC_ALL=C sort |
+	   tr '\n' ' ')" " /deep /deep/x.txt "
+eq "deferred: ... but leaving the outside directory's mode alone" \
+	"$(stat -c %a "$TMP/dm/uzout")" 777
+# The accept direction: into an empty destination both extractors restore
+# the 0700, so the refusals above are not a resolver that declines to chmod
+# anything.
+rm -rf "$TMP/dm/ok" "$TMP/dm/okuz"
+mkdir -p "$TMP/dm/ok" "$TMP/dm/okuz"
+"$ZIPC" -x -C "$TMP/dm/ok" -f "$TMP/dm.zip" >/dev/null 2>&1
+eq "deferred: into an empty destination the 0700 is restored, exit 0" "$?" 0
+unzip -qq -o -d "$TMP/dm/okuz" "$TMP/dm.zip" >/dev/null 2>&1
+eqne "deferred: ... the same mode unzip restores" \
+	"$(stat -c %a "$TMP/dm/ok/s")" "$(stat -c %a "$TMP/dm/okuz/s")"
+# Nothing after the destination is opened names a path: every component is
+# mkdirat and openat on a descriptor, and the mode goes on with fchmod.  A
+# strace of an extraction is the measurement, and it is in the README
+# because strace is not a dependency of this suite; this is the grep that
+# would notice the one regression that matters, since making an fchmodat by
+# name differ from an fchmod on the descriptor needs a rename inside a
+# window a few microseconds wide, which no assertion here can arrange.
+eq "deferred: the mode is restored through a descriptor" \
+	"$(grep -c 'fchmod(dfd' "$ROOT/zipc.c")" 1
+eq "deferred: ... and zipc.c holds no call that chmods by name" \
+	"$(grep -cE '\b(fchmodat|chmod|lchmod)\(' "$ROOT/zipc.c")" 0
+
+# --------------------------------------------------------------------- #
 # 8b. the malicious-archive sweep, extracted rather than tested         #
 # --------------------------------------------------------------------- #
 # Section 6b runs all eighteen forges through -T, which decompresses and
@@ -1980,7 +2065,7 @@ eq "this run provoked 60 of them" "$(echo "$diagline" | cut -d' ' -f2)" 60
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 424
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 437
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -2044,8 +2129,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# is 0 against the stand-in and goes red.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 166 of these, and no more" \
-		"$selfpass" 166
+	eq "harness: the stand-in run passes 176 of these, and no more" \
+		"$selfpass" 176
 fi
 
 echo
