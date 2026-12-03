@@ -13,9 +13,11 @@ for the list.  Standard library only.
 """
 import io
 import os
+import random
 import struct
 import sys
 import zipfile
+import zlib
 
 SIG_EOCD = b'PK\x05\x06'
 
@@ -725,6 +727,100 @@ def cmd_cut_deflate(src, dst):
     zi = _biggest_deflated(dst)
     _patch_sizes(dst, zi.filename, csize=zi.compress_size // 2)
     out('OK')
+
+
+def _one_deflated(path, raw, usize, crc, name=b'm.bin'):
+    """One archive, one member, method 8, with the compressed bytes given
+    verbatim and the compressed size taken from them.
+
+    Hand-packed rather than written through zipfile because the point is a
+    stream zlib would not produce: cut short, flipped, or holding a symbol
+    only the fixed Huffman table defines."""
+    loc = (struct.pack('<IHHHHHIIIHH', 0x04034b50, 20, 0, 8, 0, 0,
+                       crc, len(raw), usize, len(name), 0) + name + raw)
+    cen = (struct.pack('<IHHHHHHIIIHHHHHII', 0x02014b50, 20, 20, 0, 8, 0, 0,
+                       crc, len(raw), usize, len(name), 0, 0, 0, 0, 0, 0)
+           + name)
+    eocd = struct.pack('<IHHHHIIH', 0x06054b50, 0, 0, 1, 1,
+                       len(cen), len(loc), 0)
+    open(path, 'wb').write(loc + cen + eocd)
+
+
+class _Bits:
+    """A DEFLATE bit writer: header fields LSB first, Huffman codes MSB
+    first, which is the one asymmetry in RFC 1951's bit packing."""
+
+    def __init__(self):
+        self.b, self.n, self.acc = bytearray(), 0, 0
+
+    def bit(self, v):
+        self.acc |= (v & 1) << self.n
+        self.n += 1
+        if self.n == 8:
+            self.b.append(self.acc)
+            self.acc, self.n = 0, 0
+
+    def field(self, v, n):
+        for i in range(n):
+            self.bit((v >> i) & 1)
+
+    def code(self, v, n):
+        for i in range(n - 1, -1, -1):
+            self.bit((v >> i) & 1)
+
+    def done(self):
+        if self.n:
+            self.b.append(self.acc)
+        return bytes(self.b)
+
+
+def cmd_deflate_corpus(d):
+    """Every single-byte cut and every single-byte flip of three DEFLATE
+    streams, one archive each, plus one hand-built stream.
+
+    The three streams are chosen for the three block types RFC 1951 has:
+    repetitive text at level 9 for a dynamic Huffman block, three bytes for
+    the smallest stream zlib will emit, and seeded pseudo-random bytes at
+    level 0 for stored blocks.  A cut at zero bytes is in the range on
+    purpose: that is a member declaring output and carrying no stream at
+    all.
+
+    The last archive is packed by hand because no encoder will write it.
+    The fixed Huffman table defines codes for length symbols 286 and 287
+    and RFC 1951 says they are invalid, so the only way to a decoder's
+    refusal of one is to emit the 8-bit code 11000110 yourself; a dynamic
+    tree simply does not assign them and the decoder says "bad
+    literal/length code" instead."""
+    os.makedirs(d, exist_ok=True)
+    text = (b"the quick brown fox jumps over the lazy dog, and then the dog "
+            b"jumps over the quick brown fox, repeatedly and at length, so "
+            b"that the encoder has something to build a dynamic tree out "
+            b"of.\n") * 4
+    rnd = random.Random(20261202).randbytes(300)
+    n = 0
+    for tag, data, level in (('dyn', text, 9), ('fix', b'ab\n', 9),
+                             ('sto', rnd, 0)):
+        c = zlib.compressobj(level, zlib.DEFLATED, -15)
+        raw = c.compress(data) + c.flush()
+        crc = zlib.crc32(data) & 0xffffffff
+        for k in range(len(raw) + 1):
+            _one_deflated('%s/%s-cut-%04d.zip' % (d, tag, k), raw[:k],
+                          len(data), crc)
+            n += 1
+        for k in range(len(raw)):
+            b = bytearray(raw)
+            b[k] ^= 0xff
+            _one_deflated('%s/%s-flip-%04d.zip' % (d, tag, k), bytes(b),
+                          len(data), crc)
+            n += 1
+    w = _Bits()
+    w.bit(1)			# BFINAL
+    w.field(1, 2)		# BTYPE 01, fixed Huffman
+    w.code(0b11000110, 8)	# length symbol 286
+    _one_deflated('%s/fixed-286.zip' % d, w.done(), 10,
+                  zlib.crc32(b'0123456789') & 0xffffffff)
+    n += 1
+    out(n)
 
 
 def craft_crc_bad(path):

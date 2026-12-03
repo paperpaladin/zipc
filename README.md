@@ -115,24 +115,29 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **418 passed, 0 failed**, and then `make overread`, which is
+`make test`: **427 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **161 of the 416
-assertions pass against it**. Those 161 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **166 of the 425
+assertions pass against it**. Those 166 are not reading zipc:
 
 - 86 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
   built the tree it was asked for. Several are the known divergences below,
   which are assertions that an oracle gets something wrong.
-- 2 are facts about `zipc.c` rather than about the binary: how many distinct
-  diagnostics the source holds, and that nothing in the log is a message the
-  inventory does not know. Both are read off the file, so a stand-in that
-  never runs satisfies them; the third assertion in that section, the count
-  of what the run provoked, is 0 against it and goes red.
+- 7 are facts about `zipc.c` or about a forge rather than about the binary.
+  How many distinct diagnostics the source holds, and that nothing in the
+  log is a message the inventory does not know: both are read off the file,
+  so a stand-in that never runs satisfies them, while the count of what the
+  run provoked is 0 against it and goes red. The other five are the DEFLATE
+  sweep's: the forge's own archive count, the loop having run them, both
+  oracles' verdict on the one archive the three readers disagree about, and
+  "every run exits 0 or 1", which a program that always exits 0 satisfies.
+  That last one is paired with the count of how many it accepted, which is 3
+  against zipc and 882 against the stand-in.
 - 68 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
@@ -488,8 +493,8 @@ otherwise.
 
 ## How many of those refusals the suite provokes
 
-**38 of 75.** Thirty-seven messages zipc.c can print are still not printed
-once by the whole run. It was 32 when the measurement went in.
+**60 of 75.** Fifteen messages zipc.c can print are still not printed once by
+the whole run. It was 32 when the measurement went in.
 
 Every diagnostic goes through `die`, `bad`, `warn_` or `refuse`, and each of
 those appends what it is about to print to `$ZIPC_DIAGLOG` when the
@@ -507,12 +512,13 @@ sites and `"%s: %s: %s"` at two, and are in neither number because no log
 line can say which site printed one.
 
 `sqlr` did this first and found 28 of its 68 error formats reached, with five
-bounds checks that had no file aimed at them. zipc's unreached set is the
-same shape. Twenty-one of the thirty-seven are the DEFLATE decoder's, which
-only a corrupt compressed stream reaches, and every deflated member in the
-corpus is one `zip` or `zipfile` wrote correctly; a twenty-second, trailing
-bytes after the end of a stream, is the same gap one level up. Nine are
-structural refusals in the central-directory, Zip64 and local-header
+bounds checks that had no file aimed at them. zipc's unreached set was the
+same shape. Twenty-one of the first forty-three were the DEFLATE decoder's,
+which only a corrupt compressed stream reaches, and every deflated member in
+the corpus is one `zip` or `zipfile` wrote correctly; a twenty-second,
+trailing bytes after the end of a stream, was the same gap one level up.
+Those twenty-two are closed, by the sweep below. Of the fifteen left, nine
+are structural refusals in the central-directory, Zip64 and local-header
 parsers, which need a forged field rather than a cut archive, since a cut is
 refused by the backwards scan before any of them is reached. Two are the
 header-disagreement cases invariant 1 is about, for the compression method
@@ -520,7 +526,43 @@ and the data-descriptor flag, where only the compressed size and the name
 have a forge. One is `-Z`'s refusal on the write side and one is `out of
 memory`, which needs an allocator that says no.
 
-Five of the first forty-three now have a case: a fifo in the tree, a
+### The decoder's error paths, by cutting and flipping every byte
+
+882 archives, one per cut and per flipped byte of three DEFLATE streams,
+picked for the three block types RFC 1951 has: a dynamic Huffman block from
+repetitive text, the smallest stream zlib will emit, and stored blocks from
+seeded pseudo-random bytes. The cut at zero bytes is in the range on
+purpose, since that is a member declaring 860 bytes of output and carrying
+no stream at all. The 883rd is packed by hand: a fixed Huffman block whose
+first symbol is length code 286, which only the fixed table defines, so no
+encoder writes one and a corrupted dynamic tree cannot reach that refusal
+either. It is the truncation sweep one level down, the compressed stream
+inside a member rather than the archive.
+
+26 distinct diagnostics come out of it, which is every refusal the decoder
+has, plus the output cap, the CRC mismatch and the generic wrapper. Each run
+has to exit 0 or 1, never on a signal and never on a timeout, and exactly
+three are accepted: the cuts at full length, which are the original
+archives. Without that last count the sweep would pass against a decoder
+that refused everything.
+
+Then `make test-asan` runs the same 882 under ASan and UBSan, which is the
+first time the decoder's error paths have been walked under a sanitizer at
+all. 427 passed, 0 failed, nothing reported. A negative result, and
+`dbginfo`'s 3,600 mutants are the precedent for saying so rather than
+leaving the run unmentioned.
+
+zipc and `unzip` disagree about exactly one of the 882, asserted by name
+rather than allowed for: `fix-cut-0004`, the three-byte member whose stream
+is one byte short. `unzip -t` accepts it and so does `zipfile.testzip()`,
+because the member's three bytes are already decoded by the time the stream
+runs out and neither looks for the end-of-block symbol. zipc reads on, finds
+the padding bits, and refuses with "bad literal/length code". The decoded
+bytes are correct and their CRC is correct, so this is zipc being stricter
+than both oracles about a member it could have accepted, in the same way the
+trailing-bytes refusal is.
+
+Six of the first forty-three got a case before that: a fifo in the tree, a
 directory `opendir` refuses, a write that fails part way, a directory handed
 to `-t` on stdin, and the two option-parser refusals, in section 8d. Four of
 the six were written in the same commit as the code they refuse and had

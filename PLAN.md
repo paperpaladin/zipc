@@ -98,10 +98,10 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 418 assertions, 161 pass against a stand-in that prints nothing and
+Of the 427 assertions, 166 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
-38 of the 75 distinct diagnostics zipc.c can print are provoked by the run.
+60 of the 75 distinct diagnostics zipc.c can print are provoked by the run.
 Section 9 measures that and asserts both numbers; the forty-three that are
 not provoked are broken down in the README.
 
@@ -706,8 +706,28 @@ are only ever invoked by `t/run.sh`.
       both ways: 124 instead of 1 with the timeout, nothing at all without.
       Deleting the opendir warning instead fails 5 and takes the
       denominator with it.
-      remains: thirty-seven. Twenty-two are the decoder's and need a corrupt
-      compressed stream, nine are structural refusals that need a forged
+      landed: the decoder's twenty-two, by section 5d. 882 archives, one
+      per cut and per flipped byte of three DEFLATE streams chosen for RFC
+      1951's three block types, plus one hand-packed fixed Huffman block
+      whose first symbol is length code 286, which only the fixed table
+      defines and which no encoder and no corrupted dynamic tree can reach.
+      26 distinct messages out of the slice of the log it writes, every run
+      exits 0 or 1 under timeout, and exactly three are accepted, those
+      being the cuts at full length. 38 -> 60. Watched red by widening the
+      length-code bound from 29 to 31: 25 messages instead of 26, and the
+      section 9 count with it.
+      found: one divergence in 882. unzip -t and zipfile.testzip() both
+      accept fix-cut-0004, the three-byte member whose stream is one byte
+      short, because its output is complete before the stream runs out and
+      neither looks for the end-of-block symbol. zipc refuses it with "bad
+      literal/length code" over the padding bits. Asserted by name in both
+      directions rather than allowed for.
+      found: nothing. make test-asan runs the same 882 under ASan and UBSan,
+      which is the first time the decoder's error paths have been walked
+      under a sanitizer, and reports 427 passed and no diagnostic. Said as
+      measured rather than as reassurance, which is dbginfo's 3,600 mutants
+      and 89 binaries all over again.
+      remains: fifteen. Nine are structural refusals that need a forged
       field rather than a cut, two are the method and data-descriptor
       disagreements, two cannot fire, one is -Z and one needs an allocator
       that says no.

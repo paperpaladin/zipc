@@ -622,6 +622,79 @@ dfne "zip64: every name matches unzip's" "$TMP/z64.uz" "$TMP/z64.zc"
 assert "zip64: unzip -t accepts it" unzip -tqq "$TMP/z64.zip"
 
 # --------------------------------------------------------------------- #
+# 5d. the decoder's refusals: every cut and every flip of three streams #
+# --------------------------------------------------------------------- #
+# Section 9 found twenty-one refusals in the DEFLATE decoder that nothing
+# here had ever provoked, which is most of the decoder's error paths.  There
+# was one corrupt stream in the whole suite and it was cut in half: every
+# other deflated member in the corpus is one zip or zipfile wrote correctly,
+# so the decoder had been read by the suite and never pushed off a rail.
+#
+# The forge builds one archive per cut and per flipped byte of three
+# streams, picked for RFC 1951's three block types: a dynamic Huffman block,
+# the smallest stream zlib will emit, and stored blocks.  The cut at zero
+# bytes is in the range on purpose, since that is a member declaring output
+# and carrying no stream.  One more is packed by hand, a fixed Huffman block
+# whose first symbol is length code 286, because no encoder assigns 286 and
+# a corrupted dynamic tree cannot reach that refusal either.
+#
+# This is the truncation sweep of section 7 one level down: there it is the
+# archive that is cut at every offset, here it is the compressed stream
+# inside a member.
+dcn=$(python3 "$ORACLE" deflate-corpus "$TMP/dcorp")
+eq "DEFLATE sweep: the forge built 882 archives" "$dcn" 882
+dcbefore=$(wc -l <"$ZIPC_DIAGLOG")
+dcruns=0 dcodd=0 dcacc=0 dcdis=
+: >"$TMP/dcorp.odd"
+for f in "$TMP"/dcorp/*.zip; do
+	timeout 20 "$ZIPC" -Tf "$f" >/dev/null 2>&1; a=$?
+	unzip -tqq "$f" >/dev/null 2>&1; b=$?
+	dcruns=$((dcruns+1))
+	[ "$a" -eq 0 ] && dcacc=$((dcacc+1))
+	case $a in
+	0 | 1) ;;
+	*) dcodd=$((dcodd+1))
+	   echo "${f##*/}: exit $a" >>"$TMP/dcorp.odd" ;;
+	esac
+	if { [ "$a" -eq 0 ] && [ "$b" -ne 0 ]; } ||
+	   { [ "$a" -ne 0 ] && [ "$b" -eq 0 ]; }; then
+		dcdis="$dcdis ${f##*/}"
+	fi
+done
+eq "DEFLATE sweep: every one of the 882 was run" "$dcruns" 882
+# Exit 2 would be a parse failure on an archive whose structure is sound,
+# anything above 2 a crash, a timeout or a sanitiser halt.  The names are
+# printed because a count alone does not say which stream broke it.
+eq "DEFLATE sweep: every run exits 0 or 1, no crash, no hang" "$dcodd" 0
+[ "$dcodd" -eq 0 ] || sed -n 1,10p "$TMP/dcorp.odd"
+# The three that must be accepted are the cuts at full length, which are the
+# original archives.  Without this the sweep would pass just as well against
+# a decoder that refused everything.
+eq "DEFLATE sweep: the three uncut streams are accepted, and nothing else" \
+	"$dcacc" 3
+# One divergence in 882, asserted by name rather than allowed for: the fixed
+# stream one byte short.  unzip and zipfile both accept it, because the
+# member's three bytes are already decoded by then and neither looks for the
+# end-of-block symbol; zipc reads on, finds the padding, and refuses with
+# "bad literal/length code".  Same strictness as the trailing-bytes refusal.
+eq "DEFLATE sweep: zipc and unzip differ about exactly one of the 882" \
+	"$dcdis" " fix-cut-0004.zip"
+assert "DEFLATE sweep: ... and both oracles accept that one" \
+	unzip -tqq "$TMP/dcorp/fix-cut-0004.zip"
+eq "DEFLATE sweep: ... zipfile too" \
+	"$(python3 "$ORACLE" testzip "$TMP/dcorp/fix-cut-0004.zip")" OK
+eq "DEFLATE sweep: ... where zipc calls the padding a bad code" \
+	"$("$ZIPC" -Tf "$TMP/dcorp/fix-cut-0004.zip" 2>&1 >/dev/null |
+	   sed 's/.*: //')" "bad literal/length code"
+# What the sweep was for: 26 distinct messages out of the slice of the
+# diagnostic log it wrote, which is every refusal the decoder has plus the
+# output cap, the CRC mismatch and the generic wrapper.  Against a literal,
+# because this is the number section 9 moved by 22 and the one that would
+# fall silently if a stream stopped reaching a rail.
+eq "DEFLATE sweep: 26 distinct diagnostics out of the decoder" \
+	"$(tail -n +$((dcbefore+1)) "$ZIPC_DIAGLOG" | LC_ALL=C sort -u | wc -l)" 26
+
+# --------------------------------------------------------------------- #
 # 6. writing: -c -0, stored members                                     #
 # --------------------------------------------------------------------- #
 # The point of this section is that the archive is graded by programs that
@@ -1890,7 +1963,7 @@ fi
 # say which site printed one.
 diagline=$(tail -1 "$TMP/diag.out")
 eq "zipc.c can print 75 distinct diagnostics" "$(echo "$diagline" | cut -d' ' -f3)" 75
-eq "this run provoked 38 of them" "$(echo "$diagline" | cut -d' ' -f2)" 38
+eq "this run provoked 60 of them" "$(echo "$diagline" | cut -d' ' -f2)" 60
 
 # --------------------------------------------------------------------- #
 # How many assertions this run actually made                            #
@@ -1907,7 +1980,7 @@ eq "this run provoked 38 of them" "$(echo "$diagline" | cut -d' ' -f2)" 38
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 415
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 424
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -1971,8 +2044,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# is 0 against the stand-in and goes red.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 161 of these, and no more" \
-		"$selfpass" 161
+	eq "harness: the stand-in run passes 166 of these, and no more" \
+		"$selfpass" 166
 fi
 
 echo
