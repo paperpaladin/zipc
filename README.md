@@ -115,13 +115,13 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **404 passed, 0 failed**, and then `make overread`, which is
+`make test`: **418 passed, 0 failed**, and then `make overread`, which is
 below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
 also be green.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **161 of the 402
+place, a shell script that prints nothing and exits 0, and **161 of the 416
 assertions pass against it**. Those 161 are not reading zipc:
 
 - 86 are facts about the oracles alone. `unzip -t` accepting an archive
@@ -488,8 +488,8 @@ otherwise.
 
 ## How many of those refusals the suite provokes
 
-**32 of 75.** Forty-three messages zipc.c can print were not printed once by
-the whole run.
+**38 of 75.** Thirty-seven messages zipc.c can print are still not printed
+once by the whole run. It was 32 when the measurement went in.
 
 Every diagnostic goes through `die`, `bad`, `warn_` or `refuse`, and each of
 those appends what it is about to print to `$ZIPC_DIAGLOG` when the
@@ -501,14 +501,14 @@ Section 9 of the suite asserts both numbers against literals, and the
 denominator moving is the moment to ask whether the new message has a fixture.
 
 The log held 2,003 messages on the run that first measured this, so the
-forty-three are not a thin run: they are paths nothing in the corpus reaches.
-Two messages are nothing but conversions, `"%s: %s"` at seven sites and
-`"%s: %s: %s"` at two, and are in neither number because no log line can say
-which site printed one.
+forty-three it missed were not a thin run: they are paths nothing in the
+corpus reaches. Two messages are nothing but conversions, `"%s: %s"` at seven
+sites and `"%s: %s: %s"` at two, and are in neither number because no log
+line can say which site printed one.
 
 `sqlr` did this first and found 28 of its 68 error formats reached, with five
 bounds checks that had no file aimed at them. zipc's unreached set is the
-same shape. Twenty-one of the forty-three are the DEFLATE decoder's, which
+same shape. Twenty-one of the thirty-seven are the DEFLATE decoder's, which
 only a corrupt compressed stream reaches, and every deflated member in the
 corpus is one `zip` or `zipfile` wrote correctly; a twenty-second, trailing
 bytes after the end of a stream, is the same gap one level up. Nine are
@@ -517,9 +517,25 @@ parsers, which need a forged field rather than a cut archive, since a cut is
 refused by the backwards scan before any of them is reached. Two are the
 header-disagreement cases invariant 1 is about, for the compression method
 and the data-descriptor flag, where only the compressed size and the name
-have a forge. Three are failures of the machine rather than of the archive:
-`write failed` at four sites, `read:` and `out of memory`. The rest are five
-command-line and write-side refusals with no case aimed at them.
+have a forge. One is `-Z`'s refusal on the write side and one is `out of
+memory`, which needs an allocator that says no.
+
+Five of the first forty-three now have a case: a fifo in the tree, a
+directory `opendir` refuses, a write that fails part way, a directory handed
+to `-t` on stdin, and the two option-parser refusals, in section 8d. Four of
+the six were written in the same commit as the code they refuse and had
+never run. Info-ZIP's `zip` is the oracle for two of them and only for the
+member list: it leaves the fifo out as well and keeps the unreadable
+directory's own entry, both times exiting 0 without a word, where zipc names
+what it skipped and exits 1. There is no oracle for the other four. `zip`
+appends `.zip` to a name with no extension, so it cannot be pointed at
+`/dev/full` at all.
+
+The fifo case is under `timeout`, because its red path is a hang rather than
+a wrong answer: with the refusal deleted, `emit` opens the fifo for reading
+and nothing will ever write to it. Measured, with the refusal under `if (0)`:
+the suite stops dead. `sha2` has the same shape recorded as a mutant that
+scored as a survivor because it crashed before printing.
 
 Two cannot fire at any input, which is worth more than a fixture would be:
 

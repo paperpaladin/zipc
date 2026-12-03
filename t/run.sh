@@ -1781,6 +1781,87 @@ dfne "harness: every forge oracle.py offers was invoked by this run" \
 	"$TMP/crafts.all" "$TMP/crafts.used"
 
 # --------------------------------------------------------------------- #
+# 8d. five refusals section 9 found nothing aimed at                    #
+# --------------------------------------------------------------------- #
+# Three of them are about a file the archiver cannot read and two are the
+# option parser.  All five were in zipc.c from the commit that wrote them
+# and had never been executed by this suite.
+#
+# A fifo, a socket and a device are the half of -c's rule that refuses
+# anything which is not a regular file or a directory.  Info-ZIP's zip is
+# the oracle for what ends up in the archive and not for the exit status:
+# it leaves the fifo out as well and exits 0 without a word about it, where
+# zipc names it and exits 1.
+mkdir -p "$TMP/odd/t"
+echo contents >"$TMP/odd/t/ok.txt"
+mkfifo "$TMP/odd/t/pipe"
+# Under timeout, because the red path here is a hang and not a wrong
+# answer: with the refusal deleted, emit() opens the fifo for reading, no
+# process will ever write to it, and the whole suite stops there.  sha2
+# recorded a mutant that scored as a survivor because its red path crashed
+# before printing; this one would have scored as nothing at all.
+(cd "$TMP/odd" && timeout 20 "$ZIPC" -c0 -f ../odd.zip t) 2>"$TMP/odd.err"
+eq "write: a fifo in the tree is exit 1, not a member or a hang" "$?" 1
+assert "write: ... named as not a regular file or directory" \
+	grep -q "not a regular file or directory" "$TMP/odd.err"
+(cd "$TMP/odd" && zip -q -0 -r "$TMP/odd-zip.zip" t)
+eqne "write: ... and zip leaves it out too" \
+	"$(unzip -Z1 "$TMP/odd.zip" | LC_ALL=C sort | tr '\n' ' ')" \
+	"$(unzip -Z1 "$TMP/odd-zip.zip" | LC_ALL=C sort | tr '\n' ' ')"
+
+# A directory that cannot be opened.  The directory member is still written,
+# which is what separates this from the lstat failure above it: zip writes
+# it too and, again, says nothing.
+mkdir -p "$TMP/dark/t/sub"
+echo inner >"$TMP/dark/t/sub/inner.txt"
+echo outer >"$TMP/dark/t/outer.txt"
+chmod 000 "$TMP/dark/t/sub"
+(cd "$TMP/dark" && "$ZIPC" -c0 -f ../dark.zip t) 2>"$TMP/dark.err"
+eq "write: an unreadable directory is exit 1" "$?" 1
+assert "write: ... with its contents skipped and the member kept" \
+	grep -q "contents skipped" "$TMP/dark.err"
+(cd "$TMP/dark" && zip -q -0 -r "$TMP/dark-zip.zip" t)
+eqne "write: ... the same members zip wrote" \
+	"$(unzip -Z1 "$TMP/dark.zip" | LC_ALL=C sort | tr '\n' ' ')" \
+	"$(unzip -Z1 "$TMP/dark-zip.zip" | LC_ALL=C sort | tr '\n' ' ')"
+chmod 755 "$TMP/dark/t/sub"
+
+# A write that fails part way.  No oracle: zip appends ".zip" to a name that
+# has no extension, so it cannot be pointed at a character device at all and
+# refuses with "could not create output file".  /dev/full is the only
+# provocation for this path here, so its absence is a failure and not a
+# quiet skip.
+if [ -c /dev/full ]; then
+	(cd "$TMP/wt" && "$ZIPC" -c0 -f /dev/full w) 2>"$TMP/full.err"
+	eq "write: ENOSPC part way through is exit 1" "$?" 1
+	assert "write: ... and says the write failed" \
+		grep -q "write failed" "$TMP/full.err"
+else
+	no "write: no /dev/full, so the write-failure path has nothing"
+	no "write: no /dev/full, so the write-failure path has nothing"
+fi
+
+# An unreadable archive on stdin.  A directory opens for reading and fails
+# at the first read with EISDIR, which is the only read error this suite can
+# produce without a filesystem that misbehaves on purpose.
+"$ZIPC" -t <"$TMP" >/dev/null 2>"$TMP/eisdir.err"
+eq "read: a directory on stdin is exit 2" "$?" 2
+assert "read: ... naming the read and the errno" \
+	grep -q "read: Is a directory" "$TMP/eisdir.err"
+
+# The two option-parser refusals nothing had provoked.  -f at the end of the
+# line is not the same mistake as a missing -f, and two modes at once is not
+# the same as none.
+"$ZIPC" -t -f >/dev/null 2>"$TMP/nof.err"
+eq "-f with nothing after it exits 2" "$?" 2
+assert "-f ... and says the argument is missing" \
+	grep -q -- "-f needs an argument" "$TMP/nof.err"
+"$ZIPC" -tT -f "$TMP/d9.zip" >/dev/null 2>"$TMP/two.err"
+eq "two modes at once exits 2" "$?" 2
+assert "two modes ... naming all four" \
+	grep -q -- "pick one of -c, -t, -T, -x" "$TMP/two.err"
+
+# --------------------------------------------------------------------- #
 # 9. every diagnostic zipc can print, against the ones it printed       #
 # --------------------------------------------------------------------- #
 # The counts above are of assertions this file made.  Nothing in them says
@@ -1809,7 +1890,7 @@ fi
 # say which site printed one.
 diagline=$(tail -1 "$TMP/diag.out")
 eq "zipc.c can print 75 distinct diagnostics" "$(echo "$diagline" | cut -d' ' -f3)" 75
-eq "this run provoked 32 of them" "$(echo "$diagline" | cut -d' ' -f2)" 32
+eq "this run provoked 38 of them" "$(echo "$diagline" | cut -d' ' -f2)" 38
 
 # --------------------------------------------------------------------- #
 # How many assertions this run actually made                            #
@@ -1826,7 +1907,7 @@ eq "this run provoked 32 of them" "$(echo "$diagline" | cut -d' ' -f2)" 32
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 401
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 415
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #

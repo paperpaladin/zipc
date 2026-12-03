@@ -98,10 +98,10 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 404 assertions, 161 pass against a stand-in that prints nothing and
+Of the 418 assertions, 161 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
-32 of the 75 distinct diagnostics zipc.c can print are provoked by the run.
+38 of the 75 distinct diagnostics zipc.c can print are provoked by the run.
 Section 9 measures that and asserts both numbers; the forty-three that are
 not provoked are broken down in the README.
 
@@ -691,8 +691,24 @@ are only ever invoked by `t/run.sh`.
       numerator to 0 and fails 1. diag.py's own exit status is the third
       direction: a log line matching no inventory entry means the
       extraction missed a site, which was watched by appending one by hand.
-      remains: the forty-three. The ones with a fixture worth writing are
-      the decoder's, the parser bounds, the two header disagreements, and
-      the handful of command-line and write-side refusals; the next items
-      take them in that order.
+      landed: the five with a case worth writing that cost nothing, in
+      section 8d: a fifo in the tree, a directory opendir refuses, a write
+      that fails part way on /dev/full, a directory handed to -t on stdin,
+      and the two option-parser refusals. 32 -> 38. zip is the oracle for
+      the first two and only for the member list: it leaves the fifo out
+      and keeps the unreadable directory's entry, both times exit 0 and
+      silent, where zipc says what it skipped and exits 1. No oracle for the
+      other four, and zip appends .zip to a name with no extension so it
+      cannot be aimed at /dev/full.
+      found: the fifo case has to run under timeout. With the refusal under
+      if (0), emit() opens the fifo for reading, nothing will ever write to
+      it, and the whole suite stops there rather than going red. Watched
+      both ways: 124 instead of 1 with the timeout, nothing at all without.
+      Deleting the opendir warning instead fails 5 and takes the
+      denominator with it.
+      remains: thirty-seven. Twenty-two are the decoder's and need a corrupt
+      compressed stream, nine are structural refusals that need a forged
+      field rather than a cut, two are the method and data-descriptor
+      disagreements, two cannot fire, one is -Z and one needs an allocator
+      that says no.
 - [ ] README
