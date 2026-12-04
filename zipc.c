@@ -31,7 +31,8 @@
 static const char *prog = "zipc";
 static int failures;		/* something was refused or skipped: exit 1 */
 
-#if defined(ZIPC_PLANT_OVERREAD) || defined(ZIPC_PLANT_HUFREAD)
+#if defined(ZIPC_PLANT_OVERREAD) || defined(ZIPC_PLANT_HUFREAD) || \
+    defined(ZIPC_PLANT_UBSHIFT)
 static volatile uint8_t plant_sink;
 #endif
 
@@ -1725,6 +1726,21 @@ int main(int argc, char **argv)
 
 	crcinit();
 	fixinit();
+
+#ifdef ZIPC_PLANT_UBSHIFT
+	/* A shift by a negative amount, which is undefined behaviour and
+	 * which UBSan reports and then CONTINUES from unless it is told to
+	 * halt.  `make ubsan` builds this and requires exit 86 with
+	 * halt_on_error=1 and exit 0 with the message on stderr without it,
+	 * which is the measurement that the flag in SANOPT is load-bearing.
+	 * tarx's sanitiser build printed "shift exponent is negative" while
+	 * reporting 283 passed and 0 failed, because the flag was unset.
+	 * volatile so the shift cannot be folded at compile time. */
+	{
+		volatile int sh = -1;
+		plant_sink = (uint8_t)(1u << sh);
+	}
+#endif
 
 	int i = 1;
 	for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {

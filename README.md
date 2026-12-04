@@ -115,9 +115,29 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **440 passed, 0 failed**, and then `make overread`, which is
-below. `make test-asan` rebuilds the same suite under ASan and UBSan and must
-also be green.
+`make test`: **440 passed, 0 failed**, and then `make overread` and `make
+ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
+and UBSan and must also be green.
+
+`make ubsan` is three runs of one plant, a shift by a negative amount in
+`main`. UBSan reports and then continues by default, so a finding can reach
+stderr while the program exits with the status it was going to exit with
+anyway and a harness comparing stdout and exit status stays green. `tarx`
+printed "shift exponent is negative" while reporting 283 passed and 0
+failed, for exactly that reason. `exitcode=86` alone does nothing, since the
+code is only used if UBSan halts.
+
+- plant, `halt_on_error=1`: exit 86
+- plant, the flag unset: exit 2, the finding on stderr and unheard
+- no plant, `halt_on_error=1`: exit 2, nothing on stderr
+
+The second run is what makes the first mean something: both end in the exit
+status `-tf /dev/null` was going to produce, so the only difference the flag
+makes is the 86. zipc's `SANOPT` has had `halt_on_error=1` since the
+sanitiser build went in, so this target records a gap that was already
+closed rather than one it found; the target is here because nothing had ever
+watched it be load-bearing. Watched red by taking the flag out of `SANOPT`:
+the plant then exits 2 with the finding printed and the target says so.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's

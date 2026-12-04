@@ -12,6 +12,7 @@ zipc: zipc.c
 test: zipc
 	@t/run.sh ./zipc
 	@$(MAKE) --no-print-directory overread
+	@$(MAKE) --no-print-directory ubsan
 
 # zipc parses attacker-chosen offsets and lengths out of a byte buffer, so the
 # sanitiser build is the one that matters.  exitcode=86 is load-bearing: a
@@ -178,8 +179,66 @@ overread: zipc.c
 		echo "[overread] huf: invisible in the 288-entry array (exit $$b), heap-buffer-overflow when sized (exit $$s)"; \
 	fi; exit $$rc
 
+# UBSan reports and CONTINUES by default, so a finding can reach stderr while
+# the program exits with the status it was going to exit with anyway, and a
+# harness comparing stdout and exit status stays green.  tarx's sanitiser
+# build printed "shift exponent is negative" while reporting 283 passed and 0
+# failed, for exactly that reason.  exitcode=86 ALONE does nothing: the code
+# is only used if UBSan halts, and it does not.
+#
+# SANOPT above sets halt_on_error=1.  This measures that it is load-bearing
+# rather than asserting it, with one plant and three runs.  No fixture: the
+# shift is in main before the archive is opened, so /dev/null does, and the
+# exit status zipc would have produced is 2 either way -- which is the point,
+# since the only difference the flag makes is 86 instead of that 2.
+#
+#   plant, halt_on_error=1       exit 86
+#   plant, flag unset            exit 2, the finding on stderr and unheard
+#   no plant, halt_on_error=1    exit 2, nothing on stderr
+UBSAN_D = t/tmp.ubsan
+
+ubsan: zipc.c
+	@rm -rf $(UBSAN_D) && mkdir -p $(UBSAN_D)
+	@$(SANCC) -DZIPC_PLANT_UBSHIFT -o $(UBSAN_D)/plant zipc.c
+	@$(SANCC) -o $(UBSAN_D)/clean zipc.c
+	@set -e; rc=0; \
+	$(SANOPT) $(UBSAN_D)/plant -tf /dev/null \
+		>/dev/null 2>$(UBSAN_D)/halt.err && h=0 || h=$$?; \
+	ASAN_OPTIONS=exitcode=86:detect_leaks=0 UBSAN_OPTIONS=exitcode=86 \
+		$(UBSAN_D)/plant -tf /dev/null \
+		>/dev/null 2>$(UBSAN_D)/nohalt.err && n=0 || n=$$?; \
+	$(SANOPT) $(UBSAN_D)/clean -tf /dev/null \
+		>/dev/null 2>$(UBSAN_D)/clean.err && c=0 || c=$$?; \
+	if [ $$h -ne 86 ]; then \
+		echo "FAIL [ubsan] the planted negative shift did not halt the"; \
+		echo "     program (exit $$h). halt_on_error is not reaching it, so"; \
+		echo "     a real UBSan finding would print to stderr and leave"; \
+		echo "     test-asan green. Got:"; \
+		sed -n 1,3p $(UBSAN_D)/halt.err; rc=1; \
+	fi; \
+	if [ $$n -eq 86 ]; then \
+		echo "FAIL [ubsan] the plant halted with the flag unset too (exit"; \
+		echo "     $$n), so this target is not measuring the flag. Either"; \
+		echo "     the build has -fno-sanitize-recover in it or UBSan has"; \
+		echo "     changed its default, which would be news."; \
+		rc=1; \
+	elif ! grep -q 'shift exponent' $(UBSAN_D)/nohalt.err; then \
+		echo "FAIL [ubsan] with the flag unset the plant printed no UBSan"; \
+		echo "     finding at all (exit $$n), so the pair above compares"; \
+		echo "     nothing. Is the shift being folded at compile time?"; \
+		rc=1; \
+	fi; \
+	if [ $$c -ne 2 ] || grep -q 'runtime error' $(UBSAN_D)/clean.err; then \
+		echo "FAIL [ubsan] the unplanted build does not refuse /dev/null"; \
+		echo "     cleanly (exit $$c), so the 86 above says nothing about"; \
+		echo "     the plant:"; \
+		sed -n 1,3p $(UBSAN_D)/clean.err; rc=1; \
+	fi; \
+	[ $$rc -ne 0 ] || echo "[ubsan] halts at 86 with halt_on_error, exits $$n and reports to stderr without it"; \
+	exit $$rc
+
 clean:
 	rm -f zipc zipc-asan
 	rm -rf t/tmp* .scratch
 
-.PHONY: test test-asan overread clean
+.PHONY: test test-asan overread ubsan clean

@@ -691,6 +691,24 @@ are only ever invoked by `t/run.sh`.
       one's property as covered. Nothing was uncalled this time, which is
       the result: the check is there so the next addition cannot be. Watched
       red by adding a forge and calling it from nowhere.
+- [x] UBSan's halt flag, measured rather than read off the Makefile
+      why: UBSan reports and continues by default, so a finding reaches
+      stderr while the program exits with the status it would have exited
+      with anyway, and a harness comparing stdout and exit status stays
+      green. tarx's sanitiser build printed "shift exponent is negative"
+      while reporting 283 passed and 0 failed. exitcode=86 alone does
+      nothing: the code is only used if UBSan halts.
+      done: SANOPT has carried halt_on_error=1 since the sanitiser build
+      went in, so nothing was wrong here. What was missing is anything that
+      watches the flag be load-bearing, so `make ubsan` is three runs of one
+      plant, a shift by a negative amount in main: exit 86 with the flag,
+      exit 2 with the finding on stderr without it, and exit 2 with nothing
+      on stderr unplanted. The middle run is what makes the first mean
+      something, since both end in the status -tf /dev/null produces anyway.
+      It runs from make test, not only from make test-asan, because a target
+      outside the suite is a target nobody runs.
+      watched red: with halt_on_error removed from SANOPT the plant exits 2
+      and the target names it.
 - [ ] every refusal zipc can emit, against the ones the suite provokes
       why: a refusal nothing provokes is not a failing assertion, it is an
       absent one, so no count this suite prints can report it. sqlr read
