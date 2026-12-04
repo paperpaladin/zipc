@@ -98,11 +98,11 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 457 assertions, 181 pass against a stand-in that prints nothing and
+Of the 472 assertions, 187 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
-64 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
-and the run prints the eleven that are not.
+67 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
+and the run prints the eight that are not.
 Section 9 measures that and asserts both numbers; the forty-three that are
 not provoked are broken down in the README.
 
@@ -797,8 +797,24 @@ are only ever invoked by `t/run.sh`.
       entry-count check deleted the exit stays 2 and only the message
       changes, so the assertion naming the message is the load-bearing one
       of the pair. 5 red between them.
-      remains: eleven, printed by the run. Five are the rest of the
-      structural group, two are the method and data-descriptor
+      landed: three more of the structural group, in the same section: two
+      entries declared over a directory with room for one and a half, a
+      name length of 500 over a 5-byte name, and a member whose entry says
+      it is on another disk. 64 -> 67.
+      found: both oracles accept the member on disk 1, and unzip extracts
+      it out of this file, which is right about the bytes because the
+      archive does hold them; the field it ignores is the one saying they
+      are somewhere else. zipfile also accepts the 500-byte name length,
+      reading the name by the length without comparing it against the end
+      of the directory. Three divergences asserted.
+      found: with the name-and-extra bound deleted, the 500-byte read is
+      still refused, by the NUL check one line further down, with a
+      different message, and nothing reaches ASan because the fixture's own
+      bytes hold a NUL before the buffer ends. sockv's lesson about a
+      fixture masking a planted read, arriving here as a reason the
+      assertion naming the message is the load-bearing half of each pair.
+      remains: eight, printed by the run. Two are the rest of the
+      structural group, both in the local header, two are the method and data-descriptor
       disagreements, two cannot fire, one is -Z and one needs an allocator
       that says no.
 - [ ] README

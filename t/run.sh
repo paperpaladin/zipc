@@ -228,24 +228,28 @@ printf 'PK\005\006' >"$TMP/sigonly.bin"
 eq "EOCD: a bare signature exits 2" "$?" 2
 
 # --------------------------------------------------------------------- #
-# 1a. the EOCD's own bounds, and the Zip64 locator's                    #
+# 1a. structural refusals: a forged field in a sound record            #
 # --------------------------------------------------------------------- #
-# Four refusals section 9 found nothing aimed at.  They are the structural
+# Seven refusals section 9 found nothing aimed at.  They are the structural
 # checks a CUT archive cannot reach, which is why 1,615 truncation runs
 # provoke none of them: a prefix of a ZIP carries no EOCD at all, so the
 # backwards scan refuses it and nothing past the scan runs.  What reaches
-# these is a forged field in a record that is otherwise sound.
+# these is one forged field in a record that is otherwise sound.
 #
-# Every one of the four is refused by unzip as well, so Info-ZIP is the
-# oracle here rather than a divergence, with one exception noted below.
 # sqlr found five bounds checks with no file aimed at them and this is the
-# same count in the same place: the parser that allocates from numbers it
-# read out of the file.
+# same shape in the same kind of code: the parser that allocates and indexes
+# from numbers it read out of the file.
+#
+# The third column is the oracle's exit status, which is not always a
+# refusal; the two unzip accepts are called out after the loop.
 for case in \
 	'cd-overlaps:12:central directory overlaps' \
 	'cd-entries-lie:3:1000 central directory entries declared' \
 	'zip64-loc-bad:9:is not a Zip64 end-of-central-directory record' \
-	'zip64-loc-disk:9:multi-disk Zip64 archive is not supported'
+	'zip64-loc-disk:9:multi-disk Zip64 archive is not supported' \
+	'cd-entry-past-end:3:entry 1 starts past the end of the directory' \
+	'cd-fields-past-end:51:name, extra and comment (500+0+0) run past' \
+	'cd-member-disk:0:member 0 lives on disk 1'
 do
 	tag=${case%%:*}; rest=${case#*:}; uzx=${rest%%:*}; msg=${rest#*:}
 	craft "$tag" "$TMP/$tag.zip" >/dev/null
@@ -253,19 +257,33 @@ do
 	eq "bounds: $tag exits 2" "$?" 2
 	assert "bounds: $tag ... saying what was wrong with the record" \
 		grep -qF "$msg" "$TMP/$tag.err"
-	# -t lists a hostile archive wherever it can, but these four are not
-	# a hostile member in a readable archive: the record that says where
-	# the members are is the thing that is wrong, so there is nothing to
-	# list and both modes refuse.
+	# -t lists a hostile archive wherever it can, but these are not a
+	# hostile member in a readable archive: the record that says where the
+	# members are is the thing that is wrong, so there is nothing to list
+	# and both modes refuse.
 	"$ZIPC" -Tf "$TMP/$tag.zip" >/dev/null 2>&1
 	eq "bounds: $tag ... and -T agrees" "$?" 2
 	unzip -tqq "$TMP/$tag.zip" >/dev/null 2>&1
-	eq "bounds: $tag ... unzip refuses it too, exit $uzx" "$?" "$uzx"
+	eq "bounds: $tag ... unzip's verdict is exit $uzx" "$?" "$uzx"
 done
-# zipfile is the one that lets a lie through: 1000 declared entries over 51
-# bytes of directory is accepted and testzip() returns None, because it
-# stops reading when the directory runs out instead of comparing the count
-# against the space.  The other three it refuses.
+# Both oracles accept a member that says it is on another disk, and unzip
+# extracts it from this one.  It is right about the bytes, since the archive
+# does hold them, and the field it is ignoring is the one that says they are
+# in a file that is not this one.  zipc refuses rather than read a local
+# header at an offset it has been told is in a different part.
+eq "bounds: unzip extracts the member on disk 1 anyway (known divergence)" \
+	"$(unzip -p "$TMP/cd-member-disk.zip" a.txt)" "hi"
+eq "bounds: zipfile accepts it too (known divergence)" \
+	"$(python3 "$ORACLE" testzip "$TMP/cd-member-disk.zip")" OK
+# zipfile also lets a name length of 500 over a 5-byte name through, because
+# it reads the name by the length and never compares it against the end of
+# the directory; unzip refuses that one.
+eq "bounds: ... and a name length past the end of the directory (known divergence)" \
+	"$(python3 "$ORACLE" testzip "$TMP/cd-fields-past-end.zip")" OK
+# zipfile is the one that lets the count lie through: 1000 declared entries
+# over 51 bytes of directory is accepted and testzip() returns None, because
+# it stops reading when the directory runs out instead of comparing the
+# count against the space.
 eq "bounds: zipfile accepts the entry count lie (known divergence)" \
 	"$(python3 "$ORACLE" testzip "$TMP/cd-entries-lie.zip")" OK
 
@@ -2090,8 +2108,8 @@ fi
 # say which site printed one.
 diagline=$(tail -1 "$TMP/diag.out")
 eq "zipc.c can print 75 distinct diagnostics" "$(echo "$diagline" | cut -d' ' -f3)" 75
-eq "this run provoked 64 of them" "$(echo "$diagline" | cut -d' ' -f2)" 64
-# The eleven that are left, printed rather than counted somewhere else, so
+eq "this run provoked 67 of them" "$(echo "$diagline" | cut -d' ' -f2)" 67
+# The eight that are left, printed rather than counted somewhere else, so
 # the figure in the README can be checked against a run instead of being
 # recomputed by hand.
 sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
@@ -2111,7 +2129,7 @@ sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 454
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 469
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -2175,8 +2193,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# is 0 against the stand-in and goes red.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 181 of these, and no more" \
-		"$selfpass" 181
+	eq "harness: the stand-in run passes 187 of these, and no more" \
+		"$selfpass" 187
 fi
 
 echo

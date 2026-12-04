@@ -576,6 +576,52 @@ def craft_zip64_loc_disk(path):
     _with_locator(path, 0, disk=1)
 
 
+def _one_entry(path, pad=0):
+    """A one-member archive, optionally with junk between the directory and
+    the EOCD so that the declared directory size can be stretched over it
+    without reaching the EOCD record.  Returns the bytes and the offsets of
+    the central entry and the EOCD."""
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('a.txt', b'hi\n')
+    b = bytearray(open(path, 'rb').read())
+    i = _eocd_at(b)
+    if pad:
+        b = b[:i] + bytearray(b'J' * pad) + b[i:]
+        i += pad
+        struct.pack_into('<I', b, i + 12,
+                         struct.unpack_from('<I', b, i + 12)[0] + pad)
+    return b, b.find(b'PK\x01\x02'), i
+
+
+def craft_cd_entry_past_end(path):
+    """Two entries declared over a directory with room for one and a half.
+
+    The count is not a lie the previous check can catch: 93 bytes of
+    directory could hold two 46-byte headers, so the arithmetic is only
+    wrong once the first entry's name has been counted, which read_cd finds
+    out one entry in."""
+    b, _, i = _one_entry(path, pad=42)
+    struct.pack_into('<H', b, i + 10, 2)
+    open(path, 'wb').write(bytes(b))
+
+
+def craft_cd_fields_past_end(path):
+    """A name length in a central directory entry that runs off the end of
+    the directory.  The name is 5 bytes and the field says 500."""
+    b, cen, _ = _one_entry(path)
+    struct.pack_into('<H', b, cen + 28, 500)
+    open(path, 'wb').write(bytes(b))
+
+
+def craft_cd_member_disk(path):
+    """A member whose central directory entry says it lives on another disk.
+    Distinct from craft_multidisk, which says it about the archive: this one
+    is a sound EOCD with one member somewhere else entirely."""
+    b, cen, _ = _one_entry(path)
+    struct.pack_into('<H', b, cen + 34, 1)
+    open(path, 'wb').write(bytes(b))
+
+
 def craft_eocd_in_comment(path):
     """A comment holding the EOCD signature, with a comment-length field of
     its own that is consistent with the end of the file, so only the "does
