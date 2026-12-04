@@ -228,6 +228,48 @@ printf 'PK\005\006' >"$TMP/sigonly.bin"
 eq "EOCD: a bare signature exits 2" "$?" 2
 
 # --------------------------------------------------------------------- #
+# 1a. the EOCD's own bounds, and the Zip64 locator's                    #
+# --------------------------------------------------------------------- #
+# Four refusals section 9 found nothing aimed at.  They are the structural
+# checks a CUT archive cannot reach, which is why 1,615 truncation runs
+# provoke none of them: a prefix of a ZIP carries no EOCD at all, so the
+# backwards scan refuses it and nothing past the scan runs.  What reaches
+# these is a forged field in a record that is otherwise sound.
+#
+# Every one of the four is refused by unzip as well, so Info-ZIP is the
+# oracle here rather than a divergence, with one exception noted below.
+# sqlr found five bounds checks with no file aimed at them and this is the
+# same count in the same place: the parser that allocates from numbers it
+# read out of the file.
+for case in \
+	'cd-overlaps:12:central directory overlaps' \
+	'cd-entries-lie:3:1000 central directory entries declared' \
+	'zip64-loc-bad:9:is not a Zip64 end-of-central-directory record' \
+	'zip64-loc-disk:9:multi-disk Zip64 archive is not supported'
+do
+	tag=${case%%:*}; rest=${case#*:}; uzx=${rest%%:*}; msg=${rest#*:}
+	craft "$tag" "$TMP/$tag.zip" >/dev/null
+	"$ZIPC" -tf "$TMP/$tag.zip" >/dev/null 2>"$TMP/$tag.err"
+	eq "bounds: $tag exits 2" "$?" 2
+	assert "bounds: $tag ... saying what was wrong with the record" \
+		grep -qF "$msg" "$TMP/$tag.err"
+	# -t lists a hostile archive wherever it can, but these four are not
+	# a hostile member in a readable archive: the record that says where
+	# the members are is the thing that is wrong, so there is nothing to
+	# list and both modes refuse.
+	"$ZIPC" -Tf "$TMP/$tag.zip" >/dev/null 2>&1
+	eq "bounds: $tag ... and -T agrees" "$?" 2
+	unzip -tqq "$TMP/$tag.zip" >/dev/null 2>&1
+	eq "bounds: $tag ... unzip refuses it too, exit $uzx" "$?" "$uzx"
+done
+# zipfile is the one that lets a lie through: 1000 declared entries over 51
+# bytes of directory is accepted and testzip() returns None, because it
+# stops reading when the directory runs out instead of comparing the count
+# against the space.  The other three it refuses.
+eq "bounds: zipfile accepts the entry count lie (known divergence)" \
+	"$(python3 "$ORACLE" testzip "$TMP/cd-entries-lie.zip")" OK
+
+# --------------------------------------------------------------------- #
 # 2. the central directory, three implementations compared               #
 # --------------------------------------------------------------------- #
 # zipc -tvv, zipfile and zipinfo -v all print name/method/crc/csize/usize/
@@ -2048,7 +2090,11 @@ fi
 # say which site printed one.
 diagline=$(tail -1 "$TMP/diag.out")
 eq "zipc.c can print 75 distinct diagnostics" "$(echo "$diagline" | cut -d' ' -f3)" 75
-eq "this run provoked 60 of them" "$(echo "$diagline" | cut -d' ' -f2)" 60
+eq "this run provoked 64 of them" "$(echo "$diagline" | cut -d' ' -f2)" 64
+# The eleven that are left, printed rather than counted somewhere else, so
+# the figure in the README can be checked against a run instead of being
+# recomputed by hand.
+sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
 
 # --------------------------------------------------------------------- #
 # How many assertions this run actually made                            #
@@ -2065,7 +2111,7 @@ eq "this run provoked 60 of them" "$(echo "$diagline" | cut -d' ' -f2)" 60
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 437
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 454
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -2129,8 +2175,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# is 0 against the stand-in and goes red.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 176 of these, and no more" \
-		"$selfpass" 176
+	eq "harness: the stand-in run passes 181 of these, and no more" \
+		"$selfpass" 181
 fi
 
 echo

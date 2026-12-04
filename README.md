@@ -115,7 +115,7 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **440 passed, 0 failed**, and then `make overread` and `make
+`make test`: **457 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
 and UBSan and must also be green.
 
@@ -141,8 +141,8 @@ the plant then exits 2 with the finding printed and the target says so.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **176 of the 438
-assertions pass against it**. Those 176 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **181 of the 455
+assertions pass against it**. Those 181 are not reading zipc:
 
 - 86 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
@@ -576,8 +576,10 @@ otherwise.
 
 ## How many of those refusals the suite provokes
 
-**60 of 75.** Fifteen messages zipc.c can print are still not printed once by
-the whole run. It was 32 when the measurement went in.
+**64 of 75.** Eleven messages zipc.c can print are still not printed once by
+the whole run, and the run prints which eleven they are rather than leaving
+the figure to be worked out by hand. It was 32 when the measurement went
+in.
 
 Every diagnostic goes through `die`, `bad`, `warn_` or `refuse`, and each of
 those appends what it is about to print to `$ZIPC_DIAGLOG` when the
@@ -600,10 +602,13 @@ same shape. Twenty-one of the first forty-three were the DEFLATE decoder's,
 which only a corrupt compressed stream reaches, and every deflated member in
 the corpus is one `zip` or `zipfile` wrote correctly; a twenty-second,
 trailing bytes after the end of a stream, was the same gap one level up.
-Those twenty-two are closed, by the sweep below. Of the fifteen left, nine
-are structural refusals in the central-directory, Zip64 and local-header
-parsers, which need a forged field rather than a cut archive, since a cut is
-refused by the backwards scan before any of them is reached. Two are the
+Those twenty-two are closed, by the sweep below. Nine were structural
+refusals in the central-directory, Zip64 and local-header parsers, which
+need a forged field rather than a cut archive, since a cut is refused by the
+backwards scan before any of them is reached; four of those nine are closed
+too, in section 1a. Of the eleven left, five are the rest of that group, and
+unzip refuses the shapes the four already landed describe, so Info-ZIP is an
+oracle for them rather than a divergence. Two are the
 header-disagreement cases invariant 1 is about, for the compression method
 and the data-descriptor flag, where only the compressed size and the name
 have a forge. One is `-Z`'s refusal on the write side and one is `out of

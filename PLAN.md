@@ -98,10 +98,11 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 440 assertions, 176 pass against a stand-in that prints nothing and
+Of the 457 assertions, 181 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
-60 of the 75 distinct diagnostics zipc.c can print are provoked by the run.
+64 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
+and the run prints the eleven that are not.
 Section 9 measures that and asserts both numbers; the forty-three that are
 not provoked are broken down in the README.
 
@@ -778,8 +779,26 @@ are only ever invoked by `t/run.sh`.
       under a sanitizer, and reports 427 passed and no diagnostic. Said as
       measured rather than as reassurance, which is dbginfo's 3,600 mutants
       and 89 binaries all over again.
-      remains: fifteen. Nine are structural refusals that need a forged
-      field rather than a cut, two are the method and data-descriptor
+      landed: four of the nine structural refusals, in section 1a: a
+      directory size that reaches past the EOCD record, an entry count the
+      directory cannot hold, a Zip64 locator pointing at something that is
+      not a Zip64 EOCD, and a locator naming another disk. These are the
+      checks a cut archive cannot reach, which is why 1,615 truncation runs
+      provoke none of them: a prefix carries no EOCD, so the backwards scan
+      refuses it and nothing past the scan runs. unzip refuses all four, at
+      exit 12, 3, 9 and 9, so Info-ZIP is the oracle rather than a
+      divergence. 60 -> 64.
+      found: zipfile accepts the entry count lie and testzip() returns
+      None, because it stops when the directory runs out instead of
+      comparing the count against the space. Asserted as a divergence.
+      found: with the overlap check deleted, cd-overlaps is accepted at
+      exit 0 rather than refused with a different message: the directory
+      the EOCD describes holds one entry and reading stops there. With the
+      entry-count check deleted the exit stays 2 and only the message
+      changes, so the assertion naming the message is the load-bearing one
+      of the pair. 5 red between them.
+      remains: eleven, printed by the run. Five are the rest of the
+      structural group, two are the method and data-descriptor
       disagreements, two cannot fire, one is -Z and one needs an allocator
       that says no.
 - [ ] README

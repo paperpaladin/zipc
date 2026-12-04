@@ -515,6 +515,67 @@ def craft_multidisk(path):
     open(path, 'wb').write(bytes(b))
 
 
+def _eocd_at(b):
+    return b.rfind(SIG_EOCD)
+
+
+def craft_cd_overlaps(path):
+    """A directory size that reaches past the start of the EOCD record.
+
+    The archive carries a comment, so the bytes the oversized directory
+    claims are inside the file and the "runs past the end of the archive"
+    check lets it through; what it crosses is the EOCD record itself.  Two
+    structural checks in a row, and only the second one can see this."""
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('a.txt', b'hi\n')
+        z.comment = b'x' * 100
+    b = bytearray(open(path, 'rb').read())
+    i = _eocd_at(b)
+    cdoff = struct.unpack_from('<I', b, i + 16)[0]
+    struct.pack_into('<I', b, i + 12, i - cdoff + 30)
+    open(path, 'wb').write(bytes(b))
+
+
+def craft_cd_entries_lie(path):
+    """An entry count the directory cannot hold.  46 bytes is the shortest a
+    central directory header can be, so 1000 entries in 80 bytes of
+    directory is a lie, and the allocation it asks for must not happen."""
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('a.txt', b'hi\n')
+    b = bytearray(open(path, 'rb').read())
+    i = _eocd_at(b)
+    struct.pack_into('<H', b, i + 10, 1000)
+    open(path, 'wb').write(bytes(b))
+
+
+def _with_locator(path, zoff, disk=0):
+    """Insert a Zip64 EOCD locator in the gap between the directory and the
+    EOCD, where a reader has to look for it.  The directory's offset and
+    size are untouched and stay correct, so what is being tested is the
+    locator and nothing else."""
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('a.txt', b'hi\n')
+    b = bytearray(open(path, 'rb').read())
+    i = _eocd_at(b)
+    loc = struct.pack('<IIQI', 0x07064b50, disk, zoff, 1)
+    open(path, 'wb').write(bytes(b[:i]) + loc + bytes(b[i:]))
+
+
+def craft_zip64_loc_bad(path):
+    """A locator pointing at something that is not a Zip64 EOCD record.
+
+    Offset 0 is the local file header, so the signature there is wrong and
+    the bytes are present, which is the half of that check a short archive
+    cannot reach."""
+    _with_locator(path, 0)
+
+
+def craft_zip64_loc_disk(path):
+    """A locator whose "disk with the Zip64 EOCD" is not this one.  Split
+    Zip64 is the one archive shape that cannot exist in a single file."""
+    _with_locator(path, 0, disk=1)
+
+
 def craft_eocd_in_comment(path):
     """A comment holding the EOCD signature, with a comment-length field of
     its own that is consistent with the end of the file, so only the "does
