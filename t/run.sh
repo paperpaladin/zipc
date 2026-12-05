@@ -388,6 +388,34 @@ python3 "$ORACLE" corrupt-local-sig "$TMP/cd9.zip" "$TMP/lsig.zip" >/dev/null
 "$ZIPC" -Tf "$TMP/lsig.zip" >/dev/null 2>&1
 eq "local header: a wrong signature exits 2" "$?" 2
 
+# The last two of the nine structural refusals section 9 found nothing aimed
+# at, and the two that are in the local header rather than in the directory.
+# A name length of 65535, which is the widest the field can be rather than
+# an arbitrary value, and a compressed size of 100000 in a 111-byte archive,
+# declared in BOTH headers so that what fires is the bound and not the
+# local-against-central disagreement two checks above it.
+#
+# -t exits 0 on both, which is the difference between these and section 1a:
+# the directory is sound, so a listing is a true answer and only the mode
+# that goes to the member refuses.  Both oracles refuse both.
+for case in \
+	'local-fields-past-end:name and extra field run past the end' \
+	'csize-past-end:100000 compressed bytes at 0x23 run past the end'
+do
+	tag=${case%%:*}; msg=${case#*:}
+	craft "$tag" "$TMP/$tag.zip" >/dev/null
+	"$ZIPC" -tf "$TMP/$tag.zip" >/dev/null 2>&1
+	eq "local header: $tag still lists, exit 0" "$?" 0
+	"$ZIPC" -Tf "$TMP/$tag.zip" >/dev/null 2>"$TMP/$tag.err"
+	eq "local header: $tag ... and -T exits 2" "$?" 2
+	assert "local header: $tag ... naming the field that runs past" \
+		grep -qF "$msg" "$TMP/$tag.err"
+	unzip -tqq "$TMP/$tag.zip" >/dev/null 2>&1
+	eq "local header: $tag ... unzip refuses it, exit 12" "$?" 12
+	eq "local header: $tag ... zipfile names the bad member" \
+		"$(python3 "$ORACLE" testzip "$TMP/$tag.zip")" "BAD a.txt"
+done
+
 # --------------------------------------------------------------------- #
 # 4. STORE: the bytes come out, and the CRC we compute is the CRC in    #
 #    the directory -- which Info-ZIP wrote and we did not               #
@@ -2108,8 +2136,8 @@ fi
 # say which site printed one.
 diagline=$(tail -1 "$TMP/diag.out")
 eq "zipc.c can print 75 distinct diagnostics" "$(echo "$diagline" | cut -d' ' -f3)" 75
-eq "this run provoked 67 of them" "$(echo "$diagline" | cut -d' ' -f2)" 67
-# The eight that are left, printed rather than counted somewhere else, so
+eq "this run provoked 69 of them" "$(echo "$diagline" | cut -d' ' -f2)" 69
+# The six that are left, printed rather than counted somewhere else, so
 # the figure in the README can be checked against a run instead of being
 # recomputed by hand.
 sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
@@ -2129,7 +2157,7 @@ sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 469
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 479
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -2193,8 +2221,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# is 0 against the stand-in and goes red.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 187 of these, and no more" \
-		"$selfpass" 187
+	eq "harness: the stand-in run passes 193 of these, and no more" \
+		"$selfpass" 193
 fi
 
 echo

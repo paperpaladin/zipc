@@ -98,11 +98,11 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 472 assertions, 187 pass against a stand-in that prints nothing and
+Of the 482 assertions, 193 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
-67 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
-and the run prints the eight that are not.
+69 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
+and the run prints the six that are not.
 Section 9 measures that and asserts both numbers; the forty-three that are
 not provoked are broken down in the README.
 
@@ -813,8 +813,14 @@ are only ever invoked by `t/run.sh`.
       bytes hold a NUL before the buffer ends. sockv's lesson about a
       fixture masking a planted read, arriving here as a reason the
       assertion naming the message is the load-bearing half of each pair.
-      remains: eight, printed by the run. Two are the rest of the
-      structural group, both in the local header, two are the method and data-descriptor
+      landed: the last two of the structural group, both in the local
+      header: a name length of 65535, which is the field at its widest
+      rather than an arbitrary value, and a compressed size of 100000 in a
+      111-byte archive declared in both headers so that the bound fires and
+      not the disagreement check two above it. -t exits 0 on both, since
+      the directory is sound and a listing is a true answer; unzip refuses
+      both at exit 12 and zipfile names a.txt as the bad member. 67 -> 69.
+      remains: six, printed by the run. two are the method and data-descriptor
       disagreements, two cannot fire, one is -Z and one needs an allocator
       that says no.
 - [ ] README

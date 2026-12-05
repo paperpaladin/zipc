@@ -622,6 +622,30 @@ def craft_cd_member_disk(path):
     open(path, 'wb').write(bytes(b))
 
 
+def craft_local_fields_past_end(path):
+    """A local header whose name length runs off the end of the archive.
+
+    65535 is the largest the field can hold, so this is the bound being
+    checked at its widest rather than at an arbitrary value, and the two
+    bytes are the only thing wrong with the file."""
+    b, _, _ = _one_entry(path)
+    loc = b.find(b'PK\x03\x04')
+    struct.pack_into('<H', b, loc + 26, 65535)
+    open(path, 'wb').write(bytes(b))
+
+
+def craft_csize_past_end(path):
+    """A compressed size that runs past the end of the archive, declared in
+    both headers so that it is not the local-against-central disagreement
+    being tested.  100000 bytes of member in a 160-byte file, which is also
+    well under the per-member cap, so the caps do not catch it first."""
+    b, cen, _ = _one_entry(path)
+    loc = b.find(b'PK\x03\x04')
+    struct.pack_into('<I', b, loc + 18, 100000)
+    struct.pack_into('<I', b, cen + 20, 100000)
+    open(path, 'wb').write(bytes(b))
+
+
 def craft_eocd_in_comment(path):
     """A comment holding the EOCD signature, with a comment-length field of
     its own that is consistent with the end of the file, so only the "does
