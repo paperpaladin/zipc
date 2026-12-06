@@ -710,6 +710,16 @@ are only ever invoked by `t/run.sh`.
       outside the suite is a target nobody runs.
       watched red: with halt_on_error removed from SANOPT the plant exits 2
       and the target names it.
+      measured: what the SUITE does with a halt, which the target's own
+      exit status does not say. The same plant under
+      -fsanitize=address,undefined, the whole file run against it twice:
+      152 passed and 320 failed with the flag, 467 passed and 5 failed
+      without it. So the flag is worth 315 assertions. The five that fail
+      without it all read stderr as text -- two against the empty string,
+      one a refusal's message, two the first two lines of the usage text,
+      which the finding now sits above -- so none of them is the sanitiser
+      being noticed. A plant anywhere the suite does not read stderr would
+      have left all 472 green, which is what happened to tarx.
 - [ ] every refusal zipc can emit, against the ones the suite provokes
       why: a refusal nothing provokes is not a failing assertion, it is an
       absent one, so no count this suite prints can report it. sqlr read

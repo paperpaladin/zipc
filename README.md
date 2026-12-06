@@ -139,6 +139,21 @@ closed rather than one it found; the target is here because nothing had ever
 watched it be load-bearing. Watched red by taking the flag out of `SANOPT`:
 the plant then exits 2 with the finding printed and the target says so.
 
+What the suite itself does with a halt was then measured rather than
+inferred from that exit status. The same plant, built under
+`-fsanitize=address,undefined`, with the whole file run against it twice:
+
+- `halt_on_error=1`: **152 passed, 320 failed**
+- the flag unset: **467 passed, 5 failed**
+
+So the flag is worth 315 assertions. The five that fail without it are not
+the sanitiser being noticed: every one of them reads stderr as text, and the
+UBSan line is on stderr. Two compare a run's stderr against the empty
+string, one compares a refusal's message, and two read the first two lines
+of the usage text, which the finding now sits above. A plant anywhere the
+suite does not read stderr would have left all 472 green, which is what
+happened to `tarx`.
+
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
 place, a shell script that prints nothing and exits 0, and **193 of the 480
