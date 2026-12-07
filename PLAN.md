@@ -98,11 +98,11 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 494 assertions, 199 pass against a stand-in that prints nothing and
+Of the 498 assertions, 201 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
-71 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
-and the run prints the four that are not.
+72 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
+and the run prints the three that are not.
 Section 9 measures that and asserts both numbers; the forty-three that are
 not provoked are broken down in the README.
 
@@ -844,7 +844,25 @@ are only ever invoked by `t/run.sh`.
       about a smaller claim, caught by adding the third case.
       watched red: with the flag check deleted, 4 assertions and -x writes
       all four entries of the archive.
-      remains: four, printed by the run. two are the method and data-descriptor
+      landed: the write side's Zip64 refusal, by 65535 empty files, which
+      is 65536 members with the directory and one more than the 32-bit EOCD
+      can count. The other two conditions that reach it would mean writing
+      4 GB. The README and this plan have claimed since the write side
+      landed that such an archive is refused before a byte is written, and
+      nothing had ever run it. 71 -> 72.
+      found: the archive the refusal prevents is one both oracles read
+      correctly. With the check removed, measured, zipc writes 65536
+      members with a 16-bit count of 0, and unzip -Z1 and zipfile both
+      report 65536, because they walk the directory rather than trust the
+      count. A reader that believes the count finds no members at all, so
+      the refusal is a judgement rather than a necessity, and what is
+      claimed for it is only that it happens before a byte is written.
+      Watched red: 4 assertions.
+      remains: three, printed by the run: the two guards that cannot fire
+      and out of memory, which needs an allocator that says no. A ulimit -v
+      small enough to make xmalloc fail is not the same number under the
+      -O2 build and the sanitiser build, which reserves its shadow map up
+      front, so the suite cannot run one figure both ways. two are the method and data-descriptor
       disagreements, two cannot fire, one is -Z and one needs an allocator
       that says no.
 - [ ] README

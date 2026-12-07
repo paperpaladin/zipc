@@ -115,7 +115,7 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **494 passed, 0 failed**, and then `make overread` and `make
+`make test`: **498 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
 and UBSan and must also be green.
 
@@ -156,8 +156,8 @@ happened to `tarx`.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **199 of the 492
-assertions pass against it**. Those 199 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **201 of the 496
+assertions pass against it**. Those 201 are not reading zipc:
 
 - 86 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
@@ -591,8 +591,8 @@ otherwise.
 
 ## How many of those refusals the suite provokes
 
-**71 of 75.** Four messages zipc.c can print are still not printed once by
-the whole run, and the run prints which four they are rather than leaving
+**72 of 75.** Three messages zipc.c can print are still not printed once by
+the whole run, and the run prints which three they are rather than leaving
 the figure to be worked out by hand. It was 32 when the measurement went
 in.
 
@@ -626,9 +626,13 @@ where `-t` still lists the archive because the directory is sound and only
 the mode that goes to the member refuses. The two header-disagreement cases
 invariant 1 is about, for the compression method and the data-descriptor
 flag, are closed as well: only the compressed size and the name had a forge,
-so two of the four branches of one rule had never run. Of the four left, one
-is the write side's Zip64 refusal and one is `out of memory`, which needs an
-allocator that says no.
+so two of the four branches of one rule had never run. The write side's
+Zip64 refusal is closed too, by 65535 empty files, which is a claim this
+README had made since the write side landed with nothing running it. Of the
+three left, one is `out of memory`, which needs an allocator that says no;
+a `ulimit -v` small enough to make `xmalloc` fail is not the same figure
+under the `-O2` build and under the sanitiser build, which reserves its
+shadow map up front, so the suite cannot run one number both ways.
 
 The method disagreement is invariant 1 at its sharpest. The data is stored
 and the local header says DEFLATE, so believing one header inflates the

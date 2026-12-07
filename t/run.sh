@@ -2065,7 +2065,7 @@ dfne "harness: every forge oracle.py offers was invoked by this run" \
 	"$TMP/crafts.all" "$TMP/crafts.used"
 
 # --------------------------------------------------------------------- #
-# 8d. five refusals section 9 found nothing aimed at                    #
+# 8d. six refusals section 9 found nothing aimed at                     #
 # --------------------------------------------------------------------- #
 # Three of them are about a file the archiver cannot read and two are the
 # option parser.  All five were in zipc.c from the commit that wrote them
@@ -2145,6 +2145,25 @@ eq "two modes at once exits 2" "$?" 2
 assert "two modes ... naming all four" \
 	grep -q -- "pick one of -c, -t, -T, -x" "$TMP/two.err"
 
+# The write side's Zip64 refusal, which the README has claimed since the
+# write side landed and nothing had ever run.  Three conditions reach it: a
+# member over 4 GB, an archive over 4 GB, and more than 65534 members.  The
+# first two would mean writing 4 GB; the third costs 65535 empty files and
+# half a second, and it is the whole of what the claim is about -- refused
+# before a byte is written, rather than a truncated 16-bit count and an
+# archive that silently decodes to the wrong number of members.
+mkdir -p "$TMP/z64w/w"
+(cd "$TMP/z64w/w" && seq 1 65535 | xargs -n 1000 touch)
+eq "zip64 write: 65535 files, so 65536 members with the directory" \
+	"$(find "$TMP/z64w/w" -type f | wc -l)" 65535
+(cd "$TMP/z64w" && "$ZIPC" -c0 -f ../z64w.zip w) >/dev/null 2>"$TMP/z64w.err"
+eq "zip64 write: more members than the 32-bit EOCD can count exits 3" "$?" 3
+assert "zip64 write: ... naming the count and the plan item" \
+	grep -q "this many members needs Zip64" "$TMP/z64w.err"
+refute "zip64 write: ... and no archive was written at all" \
+	test -e "$TMP/z64w.zip"
+rm -rf "$TMP/z64w"
+
 # --------------------------------------------------------------------- #
 # 9. every diagnostic zipc can print, against the ones it printed       #
 # --------------------------------------------------------------------- #
@@ -2174,8 +2193,8 @@ fi
 # say which site printed one.
 diagline=$(tail -1 "$TMP/diag.out")
 eq "zipc.c can print 75 distinct diagnostics" "$(echo "$diagline" | cut -d' ' -f3)" 75
-eq "this run provoked 71 of them" "$(echo "$diagline" | cut -d' ' -f2)" 71
-# The four that are left, printed rather than counted somewhere else, so
+eq "this run provoked 72 of them" "$(echo "$diagline" | cut -d' ' -f2)" 72
+# The three that are left, printed rather than counted somewhere else, so
 # the figure in the README can be checked against a run instead of being
 # recomputed by hand.
 sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
@@ -2195,7 +2214,7 @@ sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 491
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 495
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -2259,8 +2278,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# is 0 against the stand-in and goes red.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 199 of these, and no more" \
-		"$selfpass" 199
+	eq "harness: the stand-in run passes 201 of these, and no more" \
+		"$selfpass" 201
 fi
 
 echo
