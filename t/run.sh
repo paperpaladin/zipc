@@ -359,6 +359,41 @@ eq "local header: a name disagreement exits 1" "$?" 1
 assert "local header: ... and is reported as a refusal" \
 	grep -q 'REFUSING.*names a different member' "$TMP/ln.err"
 
+# The other two fields the two headers can disagree about, which section 9
+# found nothing aimed at: the compression method and bit 3.  Only the size
+# and the name had a forge, so two of the four branches of the same rule had
+# never run.
+#
+# The method one is invariant 1 at its sharpest.  The data is stored, the
+# local header says DEFLATE: believing one header inflates the bytes and
+# believing the other copies them, so the two readings produce different
+# FILES rather than different error messages.
+craft method-disagrees "$TMP/md.zip" >/dev/null
+"$ZIPC" -Tf "$TMP/md.zip" >/dev/null 2>"$TMP/md.err"
+eq "local header: a method disagreement exits 1" "$?" 1
+assert "local header: ... named as a refusal" \
+	grep -q 'REFUSING.*disagree about the compression method' "$TMP/md.err"
+refute "local header: unzip -t rejects the method disagreement too" \
+	unzip -t "$TMP/md.zip"
+eq "local header: ... where zipfile reads it happily (known divergence)" \
+	"$(python3 "$ORACLE" testzip "$TMP/md.zip")" OK
+
+# Bit 3 cleared in the local headers and left set in the directory.  Not the
+# same as datadesc-unflagged, which clears it in both and so disagrees about
+# the SIZES: here the flag itself disagrees, and the refusal has to come
+# before the sizes are compared, because with bit 3 set three zeros in the
+# local header are legitimate.  Both oracles accept this one, unzip at exit
+# 0 without a word.
+craft datadesc-half "$TMP/dh.zip" >/dev/null
+"$ZIPC" -Tf "$TMP/dh.zip" >/dev/null 2>"$TMP/dh.err"
+eq "local header: a data-descriptor flag disagreement exits 1" "$?" 1
+eq "local header: ... once per member, all three" \
+	"$(grep -c 'disagree about the data-descriptor flag' "$TMP/dh.err")" 3
+assert "local header: unzip accepts it, exit 0 (known divergence)" \
+	unzip -tqq "$TMP/dh.zip"
+eq "local header: ... and so does zipfile (known divergence)" \
+	"$(python3 "$ORACLE" testzip "$TMP/dh.zip")" OK
+
 # The same two under -x, which is the mode invariant 1 is actually about: a
 # disagreement between the two headers is a refusal to WRITE, and nothing
 # lands.  Both oracles keep going.  unzip warns on the size one and extracts
@@ -367,8 +402,11 @@ assert "local header: ... and is reported as a refusal" \
 # makes as well -- it just does not write the file afterwards.  Checked here
 # rather than in section 8 because the fixtures and the rule are here, and
 # because the -T assertions above cannot see a write either way.
-for case in ld:'a size' ln:'a name'; do
-	tag=${case%%:*}; what=${case#*:}
+# The third field is how many members unzip writes, which is not 1 for the
+# data-descriptor forge: it has three, and a count fixed at 1 would have
+# been a true statement about a smaller claim.
+for case in ld:1:'a size' ln:1:'a name' md:1:'a method' dh:3:'a flag'; do
+	tag=${case%%:*}; rest=${case#*:}; uzn=${rest%%:*}; what=${rest#*:}
 	rm -rf "$TMP/x$tag" "$TMP/u$tag"
 	mkdir -p "$TMP/x$tag" "$TMP/u$tag"
 	"$ZIPC" -x -C "$TMP/x$tag" -f "$TMP/$tag.zip" >/dev/null 2>&1
@@ -376,7 +414,7 @@ for case in ld:'a size' ln:'a name'; do
 		"$? $(find "$TMP/x$tag" -mindepth 1 | wc -l)" "1 0"
 	unzip -qq -o -d "$TMP/u$tag" "$TMP/$tag.zip" >/dev/null 2>&1
 	eq "-x: ... where unzip writes the member anyway (known divergence)" \
-		"$(find "$TMP/u$tag" -type f | wc -l)" 1
+		"$(find "$TMP/u$tag" -type f | wc -l)" "$uzn"
 done
 
 # A local header offset pointing outside the archive, and one pointing at
@@ -2136,8 +2174,8 @@ fi
 # say which site printed one.
 diagline=$(tail -1 "$TMP/diag.out")
 eq "zipc.c can print 75 distinct diagnostics" "$(echo "$diagline" | cut -d' ' -f3)" 75
-eq "this run provoked 69 of them" "$(echo "$diagline" | cut -d' ' -f2)" 69
-# The six that are left, printed rather than counted somewhere else, so
+eq "this run provoked 71 of them" "$(echo "$diagline" | cut -d' ' -f2)" 71
+# The four that are left, printed rather than counted somewhere else, so
 # the figure in the README can be checked against a run instead of being
 # recomputed by hand.
 sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
@@ -2157,7 +2195,7 @@ sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 479
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 491
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -2221,8 +2259,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# is 0 against the stand-in and goes red.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 193 of these, and no more" \
-		"$selfpass" 193
+	eq "harness: the stand-in run passes 199 of these, and no more" \
+		"$selfpass" 199
 fi
 
 echo

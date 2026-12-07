@@ -115,7 +115,7 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **482 passed, 0 failed**, and then `make overread` and `make
+`make test`: **494 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
 and UBSan and must also be green.
 
@@ -156,8 +156,8 @@ happened to `tarx`.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **193 of the 480
-assertions pass against it**. Those 193 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **199 of the 492
+assertions pass against it**. Those 199 are not reading zipc:
 
 - 86 are facts about the oracles alone. `unzip -t` accepting an archive
   `zip` wrote, `zipfile` refusing the commented archive, the forge having
@@ -591,8 +591,8 @@ otherwise.
 
 ## How many of those refusals the suite provokes
 
-**69 of 75.** Six messages zipc.c can print are still not printed once by
-the whole run, and the run prints which six they are rather than leaving
+**71 of 75.** Four messages zipc.c can print are still not printed once by
+the whole run, and the run prints which four they are rather than leaving
 the figure to be worked out by hand. It was 32 when the measurement went
 in.
 
@@ -623,11 +623,20 @@ need a forged field rather than a cut archive, since a cut is refused by the
 backwards scan before any of them is reached; all nine are closed too, seven
 of them in section 1a and the two local-header ones at the end of section 3,
 where `-t` still lists the archive because the directory is sound and only
-the mode that goes to the member refuses. Of the six left, two are the
-header-disagreement cases invariant 1 is about, for the compression method
-and the data-descriptor flag, where only the compressed size and the name
-have a forge. One is `-Z`'s refusal on the write side and one is `out of
-memory`, which needs an allocator that says no.
+the mode that goes to the member refuses. The two header-disagreement cases
+invariant 1 is about, for the compression method and the data-descriptor
+flag, are closed as well: only the compressed size and the name had a forge,
+so two of the four branches of one rule had never run. Of the four left, one
+is the write side's Zip64 refusal and one is `out of memory`, which needs an
+allocator that says no.
+
+The method disagreement is invariant 1 at its sharpest. The data is stored
+and the local header says DEFLATE, so believing one header inflates the
+bytes and believing the other copies them: the two readings produce
+different files rather than different error messages. `unzip -t` refuses it
+too; `zipfile` reads it happily, from the directory. The flag one both
+oracles accept, `unzip` at exit 0 without a word, and with the check deleted
+`-x` writes all four entries of that archive.
 
 ### The decoder's error paths, by cutting and flipping every byte
 

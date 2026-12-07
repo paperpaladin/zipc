@@ -98,11 +98,11 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 482 assertions, 193 pass against a stand-in that prints nothing and
+Of the 494 assertions, 199 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
-69 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
-and the run prints the six that are not.
+71 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
+and the run prints the four that are not.
 Section 9 measures that and asserts both numbers; the forty-three that are
 not provoked are broken down in the README.
 
@@ -830,7 +830,21 @@ are only ever invoked by `t/run.sh`.
       not the disagreement check two above it. -t exits 0 on both, since
       the directory is sound and a listing is a true answer; unzip refuses
       both at exit 12 and zipfile names a.txt as the bad member. 67 -> 69.
-      remains: six, printed by the run. two are the method and data-descriptor
+      landed: the two header disagreements, in section 3. Only the
+      compressed size and the name had a forge, so two of the four branches
+      of one rule had never run. The method one is invariant 1 at its
+      sharpest: the data is stored and the local header says DEFLATE, so
+      the two readings produce different FILES and not different error
+      messages. unzip -t refuses that one and zipfile reads it happily out
+      of the directory; both oracles accept the flag one, unzip at exit 0
+      without a word. 69 -> 71.
+      found: the -x leg of that section had the number of members unzip
+      writes fixed at 1, which was true of both existing forges and is 3
+      for the data-descriptor archive. A count that was a true statement
+      about a smaller claim, caught by adding the third case.
+      watched red: with the flag check deleted, 4 assertions and -x writes
+      all four entries of the archive.
+      remains: four, printed by the run. two are the method and data-descriptor
       disagreements, two cannot fire, one is -Z and one needs an allocator
       that says no.
 - [ ] README

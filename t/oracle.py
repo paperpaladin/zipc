@@ -622,6 +622,39 @@ def craft_cd_member_disk(path):
     open(path, 'wb').write(bytes(b))
 
 
+def craft_method_disagrees(path):
+    """The local header says DEFLATE and the directory says STORE, over data
+    that is stored.  Which header a reader believes decides whether it
+    inflates the bytes or copies them, so this is invariant 1 at its
+    sharpest: the two readings produce different files, not different
+    error messages."""
+    b, _, _ = _one_entry(path)
+    loc = b.find(b'PK\x03\x04')
+    struct.pack_into('<H', b, loc + 8, 8)
+    open(path, 'wb').write(bytes(b))
+
+
+def craft_datadesc_half(path):
+    """Bit 3 cleared in the local headers and left set in the directory.
+
+    craft_datadesc_unflagged clears it in both, where the three zero sizes
+    in the local header are then a flat disagreement about the numbers.
+    Here the flag itself is what disagrees, and the reader has to say so
+    before it reaches the sizes: with bit 3 set the zeros are legitimate, so
+    believing the local header's flag means believing there is a data
+    descriptor after a member the directory says has none."""
+    craft_datadesc(path)
+    b = bytearray(open(path, 'rb').read())
+    i, seen = b.find(b'PK\x03\x04'), 0
+    while i >= 0:
+        flags = struct.unpack_from('<H', b, i + 6)[0]
+        struct.pack_into('<H', b, i + 6, flags & ~0x0008)
+        seen += 1
+        i = b.find(b'PK\x03\x04', i + 1)
+    assert seen == 3, 'found %d local headers, wanted 3' % seen
+    open(path, 'wb').write(bytes(b))
+
+
 def craft_local_fields_past_end(path):
     """A local header whose name length runs off the end of the archive.
 
