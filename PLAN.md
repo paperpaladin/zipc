@@ -794,7 +794,7 @@ are only ever invoked by `t/run.sh`.
       directory size that reaches past the EOCD record, an entry count the
       directory cannot hold, a Zip64 locator pointing at something that is
       not a Zip64 EOCD, and a locator naming another disk. These are the
-      checks a cut archive cannot reach, which is why 1,615 truncation runs
+      checks a cut archive cannot reach, which is why 1,935 truncation runs
       provoke none of them: a prefix carries no EOCD, so the backwards scan
       refuses it and nothing past the scan runs. unzip refuses all four, at
       exit 12, 3, 9 and 9, so Info-ZIP is the oracle rather than a

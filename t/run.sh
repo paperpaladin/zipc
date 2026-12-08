@@ -231,7 +231,7 @@ eq "EOCD: a bare signature exits 2" "$?" 2
 # 1a. structural refusals: a forged field in a sound record            #
 # --------------------------------------------------------------------- #
 # Seven refusals section 9 found nothing aimed at.  They are the structural
-# checks a CUT archive cannot reach, which is why 1,615 truncation runs
+# checks a CUT archive cannot reach, which is why 1,935 truncation runs
 # provoke none of them: a prefix of a ZIP carries no EOCD at all, so the
 # backwards scan refuses it and nothing past the scan runs.  What reaches
 # these is one forged field in a record that is otherwise sound.
