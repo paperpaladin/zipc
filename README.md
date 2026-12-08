@@ -159,27 +159,22 @@ second one beside it. The whole file runs again with a stand-in in zipc's
 place, a shell script that prints nothing and exits 0, and **201 of the 496
 assertions pass against it**. Those 201 are not reading zipc:
 
-- 86 are facts about the oracles alone. `unzip -t` accepting an archive
-  `zip` wrote, `zipfile` refusing the commented archive, the forge having
-  built the tree it was asked for. Several are the known divergences below,
-  which are assertions that an oracle gets something wrong.
-- 7 are facts about `zipc.c` or about a forge rather than about the binary.
-  How many distinct diagnostics the source holds, and that nothing in the
-  log is a message the inventory does not know: both are read off the file,
-  so a stand-in that never runs satisfies them, while the count of what the
-  run provoked is 0 against it and goes red. The other five are the DEFLATE
-  sweep's: the forge's own archive count, the loop having run them, both
-  oracles' verdict on the one archive the three readers disagree about, and
-  "every run exits 0 or 1", which a program that always exits 0 satisfies.
-  That last one is paired with the count of how many it accepted, which is 3
-  against zipc and 882 against the stand-in.
-- 78 pass because doing nothing is indistinguishable from the right answer:
+- 98 name an oracle, a forge or `zipc.c` in their own description, and are
+  facts about those rather than about the binary. `unzip -t` accepting an
+  archive `zip` wrote, `zipfile` refusing the commented archive, the forge
+  having built the tree it was asked for, how many distinct diagnostics the
+  source holds. Several are the known divergences below, which are
+  assertions that an oracle gets something wrong. (Counted by that word
+  appearing in the assertion's name, which is a mechanical rule and not a
+  judgement about each one.)
+- 97 pass because doing nothing is indistinguishable from the right answer:
   `-c` without `-0` writing no archive, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
-  destination going untouched. Each
-  is paired with an assertion that does read zipc, and that is the one
-  which goes red.
-- 5 are the harness checking itself, including the assertion count.
+  destination going untouched, the DEFLATE sweep's "every run exits 0 or 1".
+  Each is paired with an assertion that does read zipc, and that is the one
+  which goes red: the sweep's pair is the count of how many it accepted,
+  which is 3 against zipc and 882 against the stand-in.
+- 6 are the harness checking itself, including the assertion count.
 
 The number is pinned to a literal and goes up when an assertion stops
 reading zipc, which is the thing worth being told about. It went 88 to 101
@@ -191,7 +186,7 @@ archive there both sides were 0 and the comparison beside it was a `diff
 of its 194 "agreements with SQLite" without ever invoking the program under
 test; they were preconditions on the oracle, and nothing said so.
 
-All 36 forges `t/oracle.py` offers are invoked by the suite, and that is
+All 47 forges `t/oracle.py` offers are invoked by the suite, and that is
 checked rather than counted by hand: each is called through a wrapper that
 records the tag, and the set is diffed at the end against the set the forge
 module lists. Four of them had sat uncalled for weeks -- `crc-bad`,

@@ -686,7 +686,8 @@ are only ever invoked by `t/run.sh`.
       splice at the directory offset writing the corpus back to a tree
       diff -r calls identical.
       So item 17 is closed.
-      also done: all 36 forges oracle.py offers are invoked by the run, and
+      also done: all forges oracle.py offers are invoked by the run, 36 at
+      the time and 47 now, and
       the set is diffed against the set the module lists rather than counted
       by hand. Four had sat uncalled for weeks and the plan had claimed each
       one's property as covered. Nothing was uncalled this time, which is
