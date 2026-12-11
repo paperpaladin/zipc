@@ -82,8 +82,12 @@ oracles read the methods back the way zipc wrote them: the corpus's 300 KB
 of urandom stored, its 1.6 MB of repeating text deflated to under a
 twentieth. Dynamic Huffman codes are not written, which costs output size
 and nothing else: over 5 MB of word soup zipc writes 560,087 bytes where
-`zip -9` writes 356,279. `-D` and
-`-Z` are still not implemented and exit 2. Writing anything that would need Zip64 (a member or an archive
+`zip -9` writes 356,279.
+
+`-D` writes general-purpose bit 3: three zeros in the local header and the
+real crc and sizes in a descriptor after the member's data, with the
+central directory carrying the real values. Both oracles read it at both
+methods. `-Z` is still not implemented and exits 2. Writing anything that would need Zip64 (a member or an archive
 over 4 GB, or more than 65534 members) exits 3 before a byte is written
 rather than truncating a size field.
 
@@ -104,12 +108,13 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 547 assertions, 220 pass against a stand-in that prints nothing and
+Of the 581 assertions, 228 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
-71 of the 74 distinct diagnostics zipc.c can print are provoked by the run,
-and the run prints the three that are not. The denominator moved with the
-deflater: the refusal of `-c` without `-0` was one of the 75 and is gone.
+72 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
+and the run prints the three that are not. The denominator has moved twice:
+the refusal of `-c` without `-0` went when the deflater landed, and `-D`
+brought one back.
 Section 9 measures that and asserts both numbers.
 
 ## Hard invariant
@@ -594,7 +599,7 @@ are only ever invoked by `t/run.sh`.
       gap is the fixed codes and how much is greedy matching with no lazy
       evaluation, which needs the dynamic half before it can be told
       apart.
-- [ ] data descriptors, read and `-D` write
+- [x] data descriptors, read and `-D` write
       partly done: the read half is checked. zipfile's non-seekable path is
       the forge, since zip 3.0 will not write a data descriptor to a file,
       and zipc reads three stored members whose local headers carry three
@@ -607,7 +612,37 @@ are only ever invoked by `t/run.sh`.
       found: unzip -t accepts the same archive with bit 3 cleared, where the
       three zeros in the local header are then a flat disagreement with the
       directory. Same family as it not comparing the two compressed sizes.
-      remaining: -D on write, which is the half the item is really about.
+      landed: -D on write, section 6f, over both methods because bit 3 and
+      the method are independent. The local header carries the flag and
+      three zeros, the real crc and both sizes follow the data behind the
+      optional 0x08074b50 signature, and the central directory carries the
+      real values and the flag.
+      proves: unzip -t, unzip extracting to a tree diff -r calls
+      identical, testzip(), read() member by member and the directory
+      diffed three ways, for -c -D and -c0 -D. The local header's own copy
+      of the three fields is read out of the file rather than out of a
+      ZipInfo, since every number in a ZipInfo comes from the central
+      directory and zipfile cannot be asked the question. zipinfo -v
+      reports "an extra 16 bytes preceding this file" for each of the ten
+      members that follows a descriptor, which is Info-ZIP's own reading of
+      its size.
+      found: funzip is the only reader here that has to use the descriptor,
+      and it cannot. It reads a member without the central directory, so
+      with bit 3 set it compares against the zero CRC in the local header
+      and refuses: exit 4, "invalid compressed data--crc error". It refuses
+      zipfile's own data-descriptor archive in exactly the same words,
+      asserted by comparing the two stderrs, so as far as the one reader
+      that could tell them apart is concerned our shape is zipfile's shape.
+      found: nothing reads the descriptor's contents. unzip -t needs the
+      sixteen bytes to be there (with them left out and bit 3 still set, 13
+      assertions go red and unzip -t is one), but a descriptor holding
+      0xdeadbeef and a size of 999 is accepted by unzip -t, by testzip()
+      and by zipc -T, because all three extract from the central directory.
+      Asserted as a divergence rather than left as an implied check on
+      twelve bytes nobody reads.
+      watched red: the descriptor left out, 13; the flag left out of the
+      central directory so only the local header carries it, 5, which is
+      member_data's disagreement check doing its job.
 - [ ] Zip64: extra field, EOCD record, locator, and `-Z`
       partly done: the EOCD record and locator are checked on read, against
       an archive of 65536 empty members. That is one more than the 32-bit

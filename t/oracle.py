@@ -172,6 +172,37 @@ def cmd_flags(path):
             out('%s\t0x%04x' % (i.filename, i.flag_bits))
 
 
+def cmd_localhdr(path):
+    """name<TAB>local flag bits<TAB>local crc<TAB>local csize<TAB>local usize.
+
+    The LOCAL header's copy of the fields, which zipfile's ZipInfo does not
+    carry: every number in a ZipInfo comes from the central directory.  With
+    general-purpose bit 3 set these four must be the flag and three zeros,
+    and the real values follow the member's data.
+    """
+    with zipfile.ZipFile(path) as z:
+        infos = z.infolist()
+    with open(path, 'rb') as f:
+        for i in infos:
+            f.seek(i.header_offset)
+            h = f.read(30)
+            fl, _, _, _, crc, cs, us = struct.unpack('<HHHHIII', h[6:26])
+            out('%s\t0x%04x\t%u\t%d\t%d' % (i.filename, fl, crc, cs, us))
+
+
+def cmd_descriptors(path):
+    """How many 0x08074b50 data-descriptor signatures the file holds, and how
+    many members have general-purpose bit 3 set, as two numbers on one line.
+
+    The signature is optional in the format, so a count of it is a claim
+    about what this writer chose rather than about what the format requires.
+    """
+    with zipfile.ZipFile(path) as z:
+        flagged = sum(1 for i in z.infolist() if i.flag_bits & 0x08)
+    blob = open(path, 'rb').read()
+    out('%d %d' % (blob.count(b'PK\x07\x08'), flagged))
+
+
 def cmd_rawnames(path):
     """Member names as the bytes they are stored as, with no decoding, one
     per line in repr form.  zipfile has already decoded by the time namelist()

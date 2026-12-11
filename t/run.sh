@@ -1510,6 +1510,116 @@ eq "determinism: the same member's stream is the same after another member" \
 # first and last.
 
 # --------------------------------------------------------------------- #
+# 6f. -D: the sizes and the CRC after the member, not before it         #
+# --------------------------------------------------------------------- #
+# General-purpose bit 3.  The local header's crc, compressed size and
+# uncompressed size are zero and the real values follow the data, which is
+# what a writer streaming into a pipe has to do.  This writer buffers the
+# whole archive and has no need of it; it is written because every reader
+# has to cope with it, and writing one is the only way to find out whether
+# an archive of ours in that shape is read back correctly by somebody else.
+#
+# zip 3.0 will not produce one for a file, so the read side's only fixture
+# was zipfile's non-seekable path.  Both methods are covered here, because
+# bit 3 and the method are independent and the descriptor sits after the
+# data either way.
+for case in "-D:wdd" "-0 -D:wdd0"; do
+	flags=${case%%:*}; tag=${case#*:}
+	# shellcheck disable=SC2086
+	(cd "$TMP/wt" && "$ZIPC" -c $flags -f "../$tag.zip" w) 2>"$TMP/$tag.err"
+	eq "$tag: -c $flags exits 0" "$?" 0
+	eq "$tag: ... and says nothing on stderr" "$(cat "$TMP/$tag.err")" ""
+	assert "$tag: unzip -t accepts it" unzip -tqq "$TMP/$tag.zip"
+	eq "$tag: zipfile testzip finds no bad member" \
+		"$(python3 "$ORACLE" testzip "$TMP/$tag.zip")" OK
+	cd_agree "$tag" "$TMP/$tag.zip"
+	rm -rf "$TMP/${tag}x" "$TMP/${tag}p"
+	mkdir -p "$TMP/${tag}x"
+	assert "$tag: unzip extracts it" \
+		unzip -qq -o -d "$TMP/${tag}x" "$TMP/$tag.zip"
+	assert "$tag: ... to a tree identical to the input" \
+		diff -r "$TMP/wt" "$TMP/${tag}x"
+	python3 "$ORACLE" extract "$TMP/$tag.zip" "$TMP/${tag}p" >/dev/null
+	assert "$tag: zipfile extracts to an identical tree too" \
+		diff -r "$TMP/wt" "$TMP/${tag}p"
+	assert "$tag: zipfile read() equals the file on disk, member by member" \
+		python3 "$ORACLE" verify "$TMP/$tag.zip" "$TMP/wt"
+	# The local header, read out of the file rather than out of a
+	# ZipInfo: every number in a ZipInfo comes from the central
+	# directory, so zipfile cannot be asked this question directly.
+	# Three zeros on every member that has a descriptor, and nothing but
+	# zeros, which is what bit 3 means.
+	python3 "$ORACLE" localhdr "$TMP/$tag.zip" >"$TMP/$tag.lh"
+	eq "$tag: every flagged member's local header carries three zeros" \
+		"$(awk -F'\t' '$2=="0x0008" && ($3!=0 || $4!=0 || $5!=0)' \
+			"$TMP/$tag.lh" | wc -l)" 0
+	eq "$tag: ... on all eleven file members, and on no directory member" \
+		"$(python3 "$ORACLE" descriptors "$TMP/$tag.zip")" "11 11"
+	# zipinfo noticing the sixteen bytes is Info-ZIP's own reading of the
+	# descriptor's size: it compares each local header's position against
+	# where the previous member's data ended.  Eleven descriptors and ten
+	# notes, because the last member is a file and what follows it is the
+	# central directory rather than another header.
+	eq "$tag: zipinfo sees 16 bytes before each member that follows one" \
+		"$(zipinfo -v "$TMP/$tag.zip" | grep -c 'extra 16 bytes')" 10
+	# The flag is a disagreement if only one of the two records has it,
+	# and member_data() refuses that; both records carrying it is the
+	# shape that must not be refused.
+	assert "$tag: zipc -T accepts it (self-agreement only)" \
+		"$ZIPC" -Tf "$TMP/$tag.zip"
+done
+eq "wdd: the whole-tree archive is still smaller deflated than stored" \
+	"$(test "$(wc -c <"$TMP/wdd.zip")" -lt "$(wc -c <"$TMP/wdd0.zip")" && \
+		echo smaller)" smaller
+
+# funzip is Info-ZIP's streaming reader and the one tool here that has to
+# use the descriptor, since it reads a member without the central
+# directory.  It cannot: with bit 3 set the local CRC is zero and funzip
+# compares against it, so it refuses our archive -- and refuses zipfile's
+# own data-descriptor archive in exactly the same words.  So the shape we
+# wrote is the shape zipfile writes as far as the only reader that could
+# tell them apart is concerned, and no reader in this suite checks the
+# descriptor's contents at all.  Both halves asserted rather than assumed.
+(cd "$TMP/wt" && "$ZIPC" -c0 -f ../fz.zip w/a/hello.txt)
+(cd "$TMP/wt" && "$ZIPC" -c0 -D -f ../fzd.zip w/a/hello.txt)
+eq "funzip: it reads a stored member out of an archive with no descriptor" \
+	"$(funzip "$TMP/fz.zip" 2>&1)" "hello, world"
+funzip "$TMP/fzd.zip" >/dev/null 2>"$TMP/fzd.err"
+eq "funzip: ... and refuses the same member with a descriptor, exit 4" "$?" 4
+craft datadesc "$TMP/fzp.zip" >/dev/null
+funzip "$TMP/fzp.zip" >/dev/null 2>"$TMP/fzp.err"
+eq "funzip: ... refusing zipfile's own the same way, word for word" \
+	"$(cat "$TMP/fzd.err")" "$(cat "$TMP/fzp.err")"
+# And the limit of what any of this proves.  unzip -t needs the sixteen
+# bytes to BE there: with the descriptor left out and bit 3 still set, 13
+# assertions go red and unzip -t is one of them, so Info-ZIP is checking
+# that the next local header starts where the sizes say it should.  It does
+# not check what the bytes say.  A descriptor holding the wrong CRC and the
+# wrong sizes is accepted by unzip -t, by testzip() and by zipc -T, all
+# three of which extract from the central directory, so the twelve values
+# inside it are written here and read by nobody.
+python3 - "$TMP/wdd0.zip" "$TMP/ddlie.zip" <<'PY'
+import struct, sys
+d = bytearray(open(sys.argv[1], 'rb').read())
+i = d.find(b'PK\x07\x08')
+struct.pack_into('<III', d, i + 4, 0xdeadbeef, 999, 999)
+open(sys.argv[2], 'wb').write(bytes(d))
+PY
+assert "descriptor: a lying one is accepted by unzip -t (known divergence)" \
+	unzip -tqq "$TMP/ddlie.zip"
+eq "descriptor: ... and by zipfile (known divergence)" \
+	"$(python3 "$ORACLE" testzip "$TMP/ddlie.zip")" OK
+assert "descriptor: ... and by zipc -T, which reads the directory too" \
+	"$ZIPC" -Tf "$TMP/ddlie.zip"
+
+# -D says nothing about reading an archive, so it is an error on -t and -T
+# rather than a no-op, the same as -0.
+"$ZIPC" -D -tf "$TMP/wdd.zip" >/dev/null 2>"$TMP/dr.err"
+eq "-D on a read mode is an error, not a no-op" "$?" 2
+assert "-D on a read mode says what it is for" \
+	grep -q -- "-D only means anything with -c" "$TMP/dr.err"
+
+# --------------------------------------------------------------------- #
 # 7. truncation: every prefix of a real archive                         #
 # --------------------------------------------------------------------- #
 # A ZIP keeps its index at the end, so every proper prefix of one is an
@@ -2299,11 +2409,11 @@ eq "-0 on a read mode is an error, not a no-op" "$?" 2
 
 # A flag the parser does not handle must be refused, and the usage text must
 # not be advertising it. -C, -D and -Z were all listed as if they worked; -C
-# works now and has moved into the top half of the usage text.
+# and -D work now and have moved into the top half of the usage text.
 # The usage line has to be there before "it does not mention -C" means
 # anything: grep finds nothing in an empty file either, so the refute below
 # passed against a program that printed no usage at all.
-for m in D Z; do
+for m in Z; do
 	"$ZIPC" "-$m" -tf "$TMP/d9.zip" >/dev/null 2>"$TMP/uf.err"
 	eq "-$m is refused rather than ignored" "$?" 2
 	assert "-$m prints a usage line, which does offer -t" \
@@ -2452,8 +2562,8 @@ fi
 # ("%s: %s" at seven sites) and are in neither number, since no log line can
 # say which site printed one.
 diagline=$(tail -1 "$TMP/diag.out")
-eq "zipc.c can print 74 distinct diagnostics" "$(echo "$diagline" | cut -d' ' -f3)" 74
-eq "this run provoked 71 of them" "$(echo "$diagline" | cut -d' ' -f2)" 71
+eq "zipc.c can print 75 distinct diagnostics" "$(echo "$diagline" | cut -d' ' -f3)" 75
+eq "this run provoked 72 of them" "$(echo "$diagline" | cut -d' ' -f2)" 72
 # The three that are left, printed rather than counted somewhere else, so
 # the figure in the README can be checked against a run instead of being
 # recomputed by hand.
@@ -2474,7 +2584,7 @@ sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 544
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 578
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -2561,10 +2671,18 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# zipinfo and zipfile do with that archive, one is -t exiting 0 and
 	# one is nothing having been written.  The assertion that reads the
 	# method column goes red.
+	#
+	# 220 -> 228 with -D on write.  Four are an exit status and a silent
+	# stderr from the two -c runs, two are "no flagged member's local
+	# header holds anything but zeros" counted the safe way round over a
+	# file that is not there, two are zipc reading its own archive and
+	# are labelled as self-agreement.  The local-header pair is beside
+	# the count of flagged members, which is 11 against zipc and 0
+	# against the stand-in.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 220 of these, and no more" \
-		"$selfpass" 220
+	eq "harness: the stand-in run passes 228 of these, and no more" \
+		"$selfpass" 228
 fi
 
 echo

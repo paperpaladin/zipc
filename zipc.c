@@ -1323,6 +1323,16 @@ static Buf arc;			/* local headers and member data, in order */
 static Buf cdir;		/* central directory, same order */
 static uint64_t nwrit;
 static int storing;		/* -0: store every member, do not deflate */
+/* -D: the sizes and the CRC go in a descriptor after the member's data and
+ * the local header carries zeros, which is general-purpose bit 3.  That is
+ * what a writer streaming to a pipe has to do, since it cannot know either
+ * size until the data is behind it, and this writer buffers the whole
+ * archive and so has no need of it.  It is here because the format allows
+ * it and every reader has to cope: writing one is the only way to check
+ * that an archive of ours in that shape is read back correctly by somebody
+ * else.  zip 3.0 will not produce one for a file, so without -D the only
+ * fixture is zipfile's non-seekable path. */
+static int ddesc;
 
 /* Zip64 is PLAN item 14.  Until it exists, anything that would need it is
  * refused up front -- before a byte is written, since nothing leaves memory
@@ -1750,26 +1760,43 @@ static void emit(const char *path, const char *name, int isdir,
 	uint32_t sz = (uint32_t)data.n, csz = (uint32_t)blen;
 	uint64_t off = arc.n;
 
+	/* With bit 3 set the three fields below are zero in the local header
+	 * and the real values follow the data.  A directory member has no
+	 * data, so it gets no descriptor and no bit: an empty descriptor is
+	 * legal and `unzip` reads it, but zip does not write one and there is
+	 * nothing to stream. */
+	int dd = ddesc && !isdir;
 	bu32(&arc, SIG_LOCAL);
 	bu16(&arc, need);
-	bu16(&arc, flags);
+	bu16(&arc, dd ? flags | F_DATADESC : flags);
 	bu16(&arc, method);
 	bu16(&arc, dostime);
 	bu16(&arc, dosdate);
-	bu32(&arc, crc);
-	bu32(&arc, csz);	/* equal, for STORE */
-	bu32(&arc, sz);
+	bu32(&arc, dd ? 0 : crc);
+	bu32(&arc, dd ? 0 : csz);	/* csz == sz, for STORE */
+	bu32(&arc, dd ? 0 : sz);
 	bu16(&arc, (unsigned)nl);
 	bu16(&arc, 0);		/* no extra field */
 	bwrite(&arc, name, nl);
 	bwrite(&arc, body, blen);
+	if (dd) {
+		/* The signature is optional in APPNOTE 4.3.9.3 and written
+		 * here, because a reader looking for the descriptor in a
+		 * stream has nothing else to find it by. */
+		bu32(&arc, SIG_DD);
+		bu32(&arc, crc);
+		bu32(&arc, csz);
+		bu32(&arc, sz);
+	}
 
 	bu32(&cdir, SIG_CENT);
 	/* Made by Unix (3) version 3.0, which is what tells unzip that the
 	 * high 16 bits of the external attributes are a st_mode. */
 	bu16(&cdir, 3 << 8 | 30);
 	bu16(&cdir, need);
-	bu16(&cdir, flags);
+	/* The directory carries the real values and the flag, which is what
+	 * invariant 1 then extracts from. */
+	bu16(&cdir, dd ? flags | F_DATADESC : flags);
 	bu16(&cdir, method);
 	bu16(&cdir, dostime);
 	bu16(&cdir, dosdate);
@@ -1939,7 +1966,7 @@ static char *top_name(const char *path)
  * and did nothing. A usage message is a promise about the binary it ships
  * with, not about the plan. */
 static const char USAGE[] =
-    "usage: zipc -c [-0] [-f ARCHIVE] PATH... |\n"
+    "usage: zipc -c [-0] [-D] [-f ARCHIVE] PATH... |\n"
     "       zipc -t|-T|-x [-v] [-f ARCHIVE] [-C DIR]\n"
     "  -c  create an archive of PATH..., directories recursed in sorted order\n"
     "  -0  store, do not deflate; without it each member is deflated and\n"
@@ -1949,8 +1976,10 @@ static const char USAGE[] =
     "  -x  extract into -C DIR, or the current directory\n"
     "  -C  where -x writes; created if it is missing\n"
     "  -f  archive file; '-' or omitted means stdin for -t/-T, stdout for -c\n"
+    "  -D  write the sizes and CRC in a descriptor after each member's\n"
+    "      data, not in its local header; read support is unconditional\n"
     "not implemented yet, and refused rather than ignored:\n"
-    "  -D  data descriptors     -Z  force Zip64\n"
+    "  -Z  force Zip64\n"
     "exit 0 on success, 1 if a member was refused or skipped, 2 if the\n"
     "archive is not parseable, 3 if the mode asked for is not implemented.\n";
 
@@ -1991,6 +2020,9 @@ int main(int argc, char **argv)
 				break;
 			case '0':
 				store = 1;
+				break;
+			case 'D':
+				ddesc = 1;
 				break;
 			case 'f':
 				if (s[1])
@@ -2043,10 +2075,13 @@ int main(int argc, char **argv)
 		finish(arcname);
 		return failures ? 1 : 0;
 	}
-	/* -0 changes how members are written and has nothing to say about
-	 * reading one, so it is an error rather than a no-op on -t/-T. */
+	/* -0 and -D change how members are written and have nothing to say
+	 * about reading one, so each is an error rather than a no-op on
+	 * -t/-T.  Read support for a data descriptor is unconditional. */
 	if (store)
 		bad("-0 only means anything with -c");
+	if (ddesc)
+		bad("-D only means anything with -c");
 
 	slurp(arcname);
 	End e;

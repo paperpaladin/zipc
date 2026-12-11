@@ -4,11 +4,13 @@ A ZIP archive reader and writer in one C11 file.
 No libraries, no shelling out.
 
 ```
-zipc -c [-0] [-f ARCHIVE] PATH...   write an archive of PATH...
+zipc -c [-0] [-D] [-f ARCHIVE] PATH...   write an archive of PATH...
 zipc -t|-T|-x [-v] [-f ARCHIVE] [-C DIR]
   -c  create; directories are recursed in sorted order
   -0  store, do not deflate; without it each member is deflated and falls
       back to stored when deflating made it bigger
+  -D  write each member's sizes and CRC in a descriptor after its data
+      rather than in its local header; read support is unconditional
   -t  list the central directory; -tv long-form
   -T  test: decompress every member and check its CRC-32, write nothing
   -x  extract into -C DIR, or the current directory
@@ -42,8 +44,16 @@ implemented.
   so it agreed about every row it had while `unzip` was putting 0700 on a
   directory member and zipc 0755. `-x` used to read the archive, extract
   nothing, and exit 0.
-- **Data descriptors on write** (`-D`) and **Zip64 on write** (`-Z`) exit 2.
-  Both are read unconditionally. On the read side, data descriptors are
+- **Zip64 on write** (`-Z`) exits 2. It is read unconditionally. `-D` now
+  writes data descriptors, and what no reader here can grade is the twelve
+  bytes inside one: `unzip -t` needs the sixteen bytes to be present, and
+  measured with a descriptor holding `0xdeadbeef` and a size of 999, it is
+  accepted by `unzip -t`, by `testzip()` and by `zipc -T`, because all
+  three extract from the central directory. `funzip` is the one reader
+  that has to use the descriptor and cannot: with bit 3 set it compares
+  against the zero CRC in the local header and exits 4, and it refuses
+  `zipfile`'s own data-descriptor archive in the same words.
+  On the read side, data descriptors are also
   checked against an archive zipfile wrote through a non-seekable stream,
   and the Zip64 EOCD record and locator against one of 65536 empty members,
   which is one more than the 32-bit record can count. The Zip64 extra field
@@ -156,9 +166,9 @@ and it indexes the current member's own buffer where it is a candidate the
 fresh chain already holds. Deleting the reset leaves the digest where it
 was, with the small member first and with it last.
 
-`make test`: **547 passed, 0 failed**, and then `make overread` and `make
+`make test`: **581 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
-and UBSan and must also be green: 547 there too, in 71 seconds, with nothing
+and UBSan and must also be green: 581 there too, in 71 seconds, with nothing
 on stderr. That run is the one the DEFLATE sweep made worth repeating, since
 it walks the decoder's error paths rather than only its successful ones.
 
@@ -199,8 +209,8 @@ happened to `tarx`.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **220 of the 545
-assertions pass against it**. Those 220 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **228 of the 579
+assertions pass against it**. Those 228 are not reading zipc:
 
 - 100 name an oracle, a forge or `zipc.c` in their own description, and are
   facts about those rather than about the binary. `unzip -t` accepting an
@@ -629,7 +639,7 @@ otherwise.
 
 ## How many of those refusals the suite provokes
 
-**71 of 74.** Three messages zipc.c can print are still not printed once by
+**72 of 75.** Three messages zipc.c can print are still not printed once by
 the whole run, and the run prints which three they are rather than leaving
 the figure to be worked out by hand. It was 32 when the measurement went
 in.
@@ -768,7 +778,7 @@ the suite stays green at 538 passed with each of them deleted:
 
 ## Still to come
 
-Dynamic Huffman codes, data descriptors and Zip64 on the write side. The
+Dynamic Huffman codes and Zip64 on the write side. The
 deflater landed with fixed codes, which is the slice that unzip has to read
 back; what is left of it is the code-length alphabet and a less greedy
 match finder. Extraction
