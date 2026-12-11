@@ -1283,6 +1283,109 @@ eq "modes: ... and unzip extracts all four as ordinary files" \
 		-mindepth 1 | wc -l)" "4 0"
 
 # --------------------------------------------------------------------- #
+# 6d. deflating, and the per-member fallback to stored                  #
+# --------------------------------------------------------------------- #
+# This is the one direction in the file where the oracle has to accept bytes
+# zipc invented.  Everywhere else unzip and zipc are two readings of an
+# archive a third program wrote, and a shared misreading of the format would
+# pass; a DEFLATE stream of our own that unzip decodes back to the input is
+# a claim about the encoder that nothing we believe can satisfy on its own.
+#
+# The corpus is section 6's tree, so every awkward member is already in it:
+# an empty file, a file of every byte value, 300 KB of urandom that does not
+# compress, and a 1.6 MB file that compresses to almost nothing.
+(cd "$TMP/wt" && "$ZIPC" -c -f ../wdef.zip w) 2>"$TMP/wdef.err"
+eq "deflate: -c with no -0 exits 0" "$?" 0
+eq "deflate: ... and says nothing on stderr" "$(cat "$TMP/wdef.err")" ""
+assert "deflate: unzip -t accepts the archive" unzip -tqq "$TMP/wdef.zip"
+eq "deflate: zipfile testzip finds no bad member" \
+	"$(python3 "$ORACLE" testzip "$TMP/wdef.zip")" OK
+cd_agree "deflate" "$TMP/wdef.zip"
+mkdir -p "$TMP/udx"
+assert "deflate: unzip extracts it" unzip -qq -o -d "$TMP/udx" "$TMP/wdef.zip"
+assert "deflate: ... to a tree identical to the input" diff -r "$TMP/wt" "$TMP/udx"
+python3 "$ORACLE" extract "$TMP/wdef.zip" "$TMP/pdx" >/dev/null
+assert "deflate: zipfile extracts to an identical tree too" \
+	diff -r "$TMP/wt" "$TMP/pdx"
+assert "deflate: zipfile read() equals the file on disk, member by member" \
+	python3 "$ORACLE" verify "$TMP/wdef.zip" "$TMP/wt"
+
+# The fallback, counted off zipfile's reading of the methods rather than off
+# ours.  Both numbers have to be nonzero or the archive does not exercise
+# the decision at all: an archive where everything deflated would pass a
+# fallback that never fires, and one where everything stored would pass a
+# deflater that never runs.
+python3 "$ORACLE" info "$TMP/wdef.zip" >"$TMP/wdef.info"
+eq "deflate: zipfile reads some members as deflated" \
+	"$(awk -F'\t' '$2==8' "$TMP/wdef.info" | wc -l | awk '{print ($1>0)}')" 1
+eq "deflate: ... and some as stored, so the fallback fired" \
+	"$(awk -F'\t' '$2==0 && $5>0' "$TMP/wdef.info" | wc -l | \
+		awk '{print ($1>0)}')" 1
+# Which way round, specifically.  300 KB of urandom cannot be compressed by
+# anything and the 1.6 MB of repeating text compresses hard, so the two have
+# to land on different sides; without this the counts above are satisfied by
+# a deflater that picks at random.
+eq "deflate: the urandom member is the one that fell back to stored" \
+	"$(awk -F'\t' '$1=="w/random.bin"{print $2}' "$TMP/wdef.info")" 0
+eq "deflate: the repeating one is deflated, under a twentieth of its size" \
+	"$(awk -F'\t' '$1=="w/squishy.txt"{print $2, ($4*20 < $5)}' \
+		"$TMP/wdef.info")" "8 1"
+# No deflated member may be larger than the file: that is what the fallback
+# is for, and the comparison is over every member rather than over the
+# archive total, where one well-compressed member hides every bad one.
+eq "deflate: no member was deflated to more than its own size" \
+	"$(awk -F'\t' '$2==8 && $4>=$5' "$TMP/wdef.info" | wc -l)" 0
+eq "deflate: the archive is smaller than the stored one of the same tree" \
+	"$(test "$(wc -c <"$TMP/wdef.zip")" -lt "$(wc -c <"$TMP/w.zip")" && \
+		echo smaller)" smaller
+
+# Three streams the corpus does not produce, each a shape of the encoder
+# rather than a shape of the tree.  unzip extracting them is the assertion;
+# the sizes below say which part of the encoder ran.
+mkdir -p "$TMP/dfl/d"
+python3 -I -c "
+import sys
+d = sys.argv[1]
+# A run of one byte: matches at distance 1, which is the overlapping copy
+# the decoder cannot do with memcpy, and lengths at the 258 ceiling.
+open(d + '/rle', 'wb').write(b'a' * 100000)
+# Every byte value, so the 9-bit half of the fixed literal code is used and
+# not only the 8-bit half.
+open(d + '/allbytes', 'wb').write(bytes(range(256)) * 40)
+# A 280-byte header, 32 KB of filler, then the header again: the repeat is
+# nearly a whole window back, which is the far end of the distance codes.
+hdr = ''.join('h%05dX' % i for i in range(40))
+fill = ('the quick brown fox jumps over the lazy dog\n' * 800)[:32000]
+open(d + '/far', 'w').write(hdr + fill + hdr)
+open(d + '/near', 'w').write(hdr + fill)
+" "$TMP/dfl/d"
+eq "deflate: the three encoder fixtures were built" \
+	"$(find "$TMP/dfl/d" -type f | wc -l)" 4
+(cd "$TMP/dfl" && "$ZIPC" -c -f ../dfl.zip d) 2>"$TMP/dfl.err"
+eq "deflate: -c over them exits 0" "$?" 0
+assert "deflate: unzip -t accepts them" unzip -tqq "$TMP/dfl.zip"
+eq "deflate: zipfile testzip finds no bad member there either" \
+	"$(python3 "$ORACLE" testzip "$TMP/dfl.zip")" OK
+mkdir -p "$TMP/dflx"
+assert "deflate: unzip extracts all four" unzip -qq -o -d "$TMP/dflx" "$TMP/dfl.zip"
+assert "deflate: ... byte for byte" diff -r "$TMP/dfl" "$TMP/dflx"
+python3 "$ORACLE" info "$TMP/dfl.zip" >"$TMP/dfl.info"
+dsz() { awk -F'\t' -v n="d/$1" '$1==n{print $4}' "$TMP/dfl.info"; }
+eq "deflate: 100 KB of one byte goes under 1 KB, so maximum-length matches ran" \
+	"$(test "$(dsz rle)" -lt 1024 && echo yes)" yes
+# The far repeat, measured against the same file without it.  280 bytes of
+# literals cost at least 280 bytes however they are coded, so a difference
+# this small is the match at a distance of 32280 and nothing else.
+eq "deflate: a repeat 32280 bytes back costs under 20 bytes, not 280" \
+	"$(test "$(( $(dsz far) - $(dsz near) ))" -lt 20 && echo yes)" yes
+eq "deflate: ... and it was a deflated member, not a stored one" \
+	"$(awk -F'\t' '$1=="d/far"{print $2}' "$TMP/dfl.info")" 8
+
+# -0 still means what it said: every member stored, no deflating at all.
+eq "deflate: -c0 leaves every member of the same tree stored" \
+	"$(python3 "$ORACLE" info "$TMP/w.zip" | awk -F'\t' '$2!=0' | wc -l)" 0
+
+# --------------------------------------------------------------------- #
 # 7. truncation: every prefix of a real archive                         #
 # --------------------------------------------------------------------- #
 # A ZIP keeps its index at the end, so every proper prefix of one is an
@@ -2014,11 +2117,10 @@ eq "dupname: unzip -o exits 0 and keeps the second (known divergence)" \
 # extracting nothing while reporting success. A caller in a shell script
 # cannot tell that from a complete extraction, and this suite did not look.
 #
-# -c now works, but only with -0: the contract says it deflates and falls
-# back to stored per member, and the deflater is the next item. Writing
-# stored data under a flag that promises deflate would hand the caller an
-# archive several times the size they asked for and call it success, so -c
-# without -0 is exit 3 as well.
+# -c without -0 used to be exit 3, because storing under a flag that
+# promises deflate hands the caller an archive several times the size they
+# asked for and calls it success.  It deflates now and section 6d is the
+# check; what is left here is the flag that still refuses.
 # -C is the one flag that now takes an argument on a read mode, and it means
 # nothing to the other three: on -t it would be read as "list into DIR".
 "$ZIPC" -C "$TMP/xa" -tf "$TMP/d9.zip" >/dev/null 2>"$TMP/dc.err"
@@ -2027,11 +2129,6 @@ assert "-C on -t says what it is for" \
 	grep -q -- "-C only means anything with -x" "$TMP/dc.err"
 "$ZIPC" -x -C >/dev/null 2>"$TMP/dc2.err"
 eq "-C with no argument exits 2" "$?" 2
-(cd "$TMP/wt" && "$ZIPC" -c -f ../nodefl.zip w) >/dev/null 2>"$TMP/nd.err"
-eq "-c without -0 exits 3 rather than storing silently" "$?" 3
-assert "-c without -0 says the deflater is missing" \
-	grep -q "deflating is not implemented" "$TMP/nd.err"
-refute "-c without -0 writes no archive at all" test -f "$TMP/nodefl.zip"
 "$ZIPC" -c0 -f "$TMP/noargs.zip" >/dev/null 2>"$TMP/na.err"
 eq "-c with no paths exits 2" "$?" 2
 "$ZIPC" -0 -tf "$TMP/d9.zip" >/dev/null 2>"$TMP/z0.err"
@@ -2192,8 +2289,8 @@ fi
 # ("%s: %s" at seven sites) and are in neither number, since no log line can
 # say which site printed one.
 diagline=$(tail -1 "$TMP/diag.out")
-eq "zipc.c can print 75 distinct diagnostics" "$(echo "$diagline" | cut -d' ' -f3)" 75
-eq "this run provoked 72 of them" "$(echo "$diagline" | cut -d' ' -f2)" 72
+eq "zipc.c can print 74 distinct diagnostics" "$(echo "$diagline" | cut -d' ' -f3)" 74
+eq "this run provoked 71 of them" "$(echo "$diagline" | cut -d' ' -f2)" 71
 # The three that are left, printed rather than counted somewhere else, so
 # the figure in the README can be checked against a run instead of being
 # recomputed by hand.
@@ -2214,7 +2311,7 @@ sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 495
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 518
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -2276,10 +2373,20 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# nothing in the log contradicting it is a fact about an empty log.
 	# The third assertion there, the one counting what this run provoked,
 	# is 0 against the stand-in and goes red.
+	#
+	# 201 -> 206 with the deflate section, which is six new ones in and
+	# one out.  Two are an exit status from -c and one a silent stderr;
+	# one is python3 building the encoder fixtures, which zipc has no
+	# part in; and two are counted the safe way round, "no member was
+	# deflated to more than its own size" and "-c0 stored every member",
+	# both of which are 0 over an archive that is not there.  Each is
+	# paired with a diff or a method count off zipfile that the stand-in
+	# fails.  The one that left is `-c without -0 writes no archive`,
+	# which a program that writes nothing satisfied.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 201 of these, and no more" \
-		"$selfpass" 201
+	eq "harness: the stand-in run passes 206 of these, and no more" \
+		"$selfpass" 206
 fi
 
 echo

@@ -1,13 +1,14 @@
 # zipc
 
-A ZIP archive reader, and a writer that can only store, in one C11 file.
+A ZIP archive reader and writer in one C11 file.
 No libraries, no shelling out.
 
 ```
-zipc -c0 [-f ARCHIVE] PATH...   write an archive of PATH..., stored
+zipc -c [-0] [-f ARCHIVE] PATH...   write an archive of PATH...
 zipc -t|-T|-x [-v] [-f ARCHIVE] [-C DIR]
   -c  create; directories are recursed in sorted order
-  -0  store, do not deflate; -c requires it until the deflater exists
+  -0  store, do not deflate; without it each member is deflated and falls
+      back to stored when deflating made it bigger
   -t  list the central directory; -tv long-form
   -T  test: decompress every member and check its CRC-32, write nothing
   -x  extract into -C DIR, or the current directory
@@ -21,10 +22,15 @@ implemented.
 
 ## What does not work
 
-- **Deflating.** `-c` without `-0` exits 3 and says so. The contract is
-  that `-c` deflates and falls back to stored per member; only the stored
-  half exists, and writing a 5 MB archive where the caller asked for a 1 MB
-  one is a wrong answer, not a slow one.
+- **Deflating, beyond fixed Huffman codes.** `-c` deflates, with a
+  per-member fallback to stored, but every block uses RFC 1951's fixed code
+  table and the match finder is greedy with no lazy evaluation. That costs
+  output size and nothing else: over 5 MB of word soup zipc writes 560,087
+  bytes where `zip -9` writes 356,279. Over the round-trip tree it is
+  1,817,387 bytes against `zip -9`'s 1,633,000 and `zipc -c0`'s 6,360,532.
+  How much of the gap is the fixed codes and how much is the greedy
+  matching is not measured, and cannot be until the dynamic half exists to
+  tell them apart.
 - **Extracting.** `-x` works now, so this bullet is about what it will not
   do. A member already present in the destination is refused rather than
   overwritten: the leaf is created with `O_CREAT|O_EXCL`, so there is no
@@ -76,9 +82,10 @@ implemented.
   writes. `unzip` does, so the two trees differ in mtime and `diff -r` does
   not look at mtime, which is why this is written down here rather than
   caught by a check.
-- **Nothing we write is deflated**, so the stored path is the only one the
-  round trip exercises. The 300 KB of urandom and the 1.6 MB of repeating
-  text in the corpus are there for the deflater that is next.
+- **One block per member**, so a 5 MB file is one DEFLATE block rather
+  than the 32 KB blocks `zip` emits. Nothing in the format objects and both
+  oracles read it; it means the whole member is in memory anyway, which it
+  already was.
 
 ## The oracle
 
@@ -115,9 +122,16 @@ a 200-character path, a name with a space and a name with a diaeresis:
   same tree. The CRC in our directory is therefore checked against a
   number Info-ZIP computed, not one our own reader agrees with.
 
-`make test`: **498 passed, 0 failed**, and then `make overread` and `make
+The write corpus is deflated as well as stored, which is the one direction
+where an oracle has to accept bytes zipc invented rather than agree about
+bytes a third program wrote: `unzip -t`, `unzip` extracting, `testzip()`
+and `read()` all run over the deflated archive too, and the methods are
+counted off `zipfile`'s reading of them so that a deflater which never ran
+and a fallback which never fired are both red.
+
+`make test`: **521 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
-and UBSan and must also be green: 498 there too, in 84 seconds, with nothing
+and UBSan and must also be green: 521 there too, in 71 seconds, with nothing
 on stderr. That run is the one the DEFLATE sweep made worth repeating, since
 it walks the decoder's error paths rather than only its successful ones.
 
@@ -158,8 +172,8 @@ happened to `tarx`.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **201 of the 496
-assertions pass against it**. Those 201 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **206 of the 519
+assertions pass against it**. Those 206 are not reading zipc:
 
 - 98 name an oracle, a forge or `zipc.c` in their own description, and are
   facts about those rather than about the binary. `unzip -t` accepting an
@@ -169,8 +183,8 @@ assertions pass against it**. Those 201 are not reading zipc:
   assertions that an oracle gets something wrong. (Counted by that word
   appearing in the assertion's name, which is a mechanical rule and not a
   judgement about each one.)
-- 97 pass because doing nothing is indistinguishable from the right answer:
-  `-c` without `-0` writing no archive, `-t` exiting 0, `-x` exiting 0 over
+- 102 pass because doing nothing is indistinguishable from the right
+  answer: `-c` exiting 0 and saying nothing, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
   destination going untouched, the DEFLATE sweep's "every run exits 0 or 1".
   Each is paired with an assertion that does read zipc, and that is the one
@@ -588,7 +602,7 @@ otherwise.
 
 ## How many of those refusals the suite provokes
 
-**72 of 75.** Three messages zipc.c can print are still not printed once by
+**71 of 74.** Three messages zipc.c can print are still not printed once by
 the whole run, and the run prints which three they are rather than leaving
 the figure to be worked out by hand. It was 32 when the measurement went
 in.
@@ -706,7 +720,10 @@ Two cannot fire at any input, which is worth more than a fixture would be:
 
 ## Still to come
 
-The deflater, data descriptors and Zip64 on the write side. Extraction
+Dynamic Huffman codes, data descriptors and Zip64 on the write side. The
+deflater landed with fixed codes, which is the slice that unzip has to read
+back; what is left of it is the code-length alphabet and a less greedy
+match finder. Extraction
 landed: every component of a member name is opened relative to a directory
 fd held on the destination, under `O_NOFOLLOW`, and the leaf is created
 with `O_CREAT|O_EXCL`, so a symlink in the destination is refused by the

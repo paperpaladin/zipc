@@ -5,8 +5,8 @@
 `zipc` is a ZIP archive reader and writer: one C11 file, no libraries, no
 shelling out.
 
-As of the last commit the write side stores and does not deflate. This
-section describes the finished tool, the
+As of the last commit the write side deflates with fixed Huffman codes and
+no dynamic ones. This section describes the finished tool, the
 thing a plan is for; "Status, as of the last commit" below says what the
 binary actually does, and the binary itself refuses the unimplemented modes
 instead of accepting them silently. The pointer is here because this was
@@ -52,7 +52,7 @@ not parseable.
 
 ## Status, as of the last commit
 
-The read side works, and the write side writes stored members only. `-t`
+The read side works, and the write side stores and deflates. `-t`
 lists the central directory and `-T` decompresses every member and checks
 its CRC-32, both compared against `unzip`, `zipinfo -v` and Python's
 `zipfile` over archives written by `zip` at every compression level.
@@ -74,9 +74,15 @@ safe and writing through it. Seven archives are extracted by zipc and by
 `unzip` and the two trees diffed, and the write corpus round-trips back to
 `diff -r` identical.
 
-`-c` without `-0` exits 3: the contract says it deflates with a per-member
-fallback to stored, and the deflater is not written, so storing silently
-under a flag that promises deflate is refused rather than done. `-D` and
+`-c` deflates: one fixed-Huffman block per member, greedy matches out of a
+hash chain, and a fallback to stored for a member the deflater did not make
+smaller. Info-ZIP `unzip -t` accepts those archives, `unzip` and `zipfile`
+extract them to a tree `diff -r` calls identical to the input, and both
+oracles read the methods back the way zipc wrote them: the corpus's 300 KB
+of urandom stored, its 1.6 MB of repeating text deflated to under a
+twentieth. Dynamic Huffman codes are not written, which costs output size
+and nothing else: over 5 MB of word soup zipc writes 560,087 bytes where
+`zip -9` writes 356,279. `-D` and
 `-Z` are still not implemented and exit 2. Writing anything that would need Zip64 (a member or an archive
 over 4 GB, or more than 65534 members) exits 3 before a byte is written
 rather than truncating a size field.
@@ -98,13 +104,13 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 498 assertions, 201 pass against a stand-in that prints nothing and
+Of the 521 assertions, 206 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
-72 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
-and the run prints the three that are not.
-Section 9 measures that and asserts both numbers; the forty-three that are
-not provoked are broken down in the README.
+71 of the 74 distinct diagnostics zipc.c can print are provoked by the run,
+and the run prints the three that are not. The denominator moved with the
+deflater: the refusal of `-c` without `-0` was one of the 75 and is gone.
+Section 9 measures that and asserts both numbers.
 
 ## Hard invariant
 
@@ -171,12 +177,16 @@ are only ever invoked by `t/run.sh`.
    `make test`: the same planted read of o.p[o.n] exits 0 with the rounded
    buffer and 86 with the buffer sized to the member.
    Then the rest of the file, because one fix is not a sweep. There are
-   five of these buffers: the archive (slurp), the decompression output,
-   the file -c reads each member from, the archive being assembled with
-   its central directory, and Huf.sym. The third is measured by the write
-   half of `make overread`, planted at data.p[data.n]; the next two are
-   trimmed on the same reasoning with no planted read against them, and the
-   Makefile says so rather than implying four measurements.
+   six of these buffers: the archive (slurp), the decompression output,
+   the file -c reads each member from, the deflate stream -c produces, the
+   archive being assembled with its central directory, and Huf.sym. The
+   third is measured by the write half of `make overread`, planted at
+   data.p[data.n]; the next two are trimmed on the same reasoning with no
+   planted read against them, and the Makefile says so rather than implying
+   four measurements. The deflater's two tables are not of this shape and
+   are not in the count: dhead and dprev are indexed by a hash and by a
+   masked position, so every slot is addressable and there is no end of the
+   data to read past.
    Huf.sym is the one no realloc reaches: 288 entries because that is the
    largest a literal/length table gets, while a distance table holds 32 and
    the code length table 19, so a read one past the last symbol of either
@@ -516,6 +526,42 @@ are only ever invoked by `t/run.sh`.
       Info-ZIP is no oracle for member order either (zip -r writes files
       before subdirectories, in neither sorted nor readdir order).
 - [ ] `-c` deflating, with per-member fallback to stored
+      landed: fixed Huffman codes (RFC 1951 3.2.6), one block per member,
+      greedy matches from a hash chain of 32768 buckets walked 128 deep,
+      and a per-member fallback to stored when the stream came out no
+      smaller than the file. Section 6d is the check, and it is the only
+      place in the suite where the oracle has to accept bytes zipc
+      invented rather than agree about bytes a third program wrote: unzip
+      -t, unzip extracting to a tree diff -r calls identical, zipfile's
+      testzip and read(), and the central directory diffed three ways.
+      proves: the fallback both ways round off zipfile's own reading of
+      the methods, not ours. 300 KB of urandom stored and 1.6 MB of
+      repeating text deflated under a twentieth, so a deflater that never
+      ran and a fallback that never fired are both red. Three fixtures for
+      the encoder rather than for the tree: 100 KB of one byte, which is
+      the overlapping copy at distance 1 and lengths at the 258 ceiling;
+      every byte value, which uses the 9-bit half of the fixed literal
+      code; and a 280-byte header repeated 32,280 bytes later, which costs
+      7 bytes instead of 280 and so says the far end of the distance codes
+      was reached.
+      found: nothing wrong in Info-ZIP and nothing wrong here. The stream
+      was accepted first time, which is worth recording because the
+      failure mode it was written against is specific: a Huffman code
+      travels most significant bit first while every other field is
+      LSB-first, and writing it the other way gives a stream that is
+      self-consistent and that nothing else reads. Watched red that way,
+      with the reversal in wcode deleted: 10 assertions, every one of them
+      an oracle reading the archive.
+      watched red: the fallback forced on for every member fails 3, one of
+      which is "no member was deflated to more than its own size", the
+      assertion counted the safe way round. Seven members come out larger
+      than the files they hold.
+      remains: dynamic Huffman codes, which is what the output size is
+      short of. Over 5 MB of word soup zipc writes 560,087 bytes where
+      zip -9 writes 356,279, measured. Also unmeasured: how much of that
+      gap is the fixed codes and how much is greedy matching with no lazy
+      evaluation, which needs the dynamic half before it can be told
+      apart.
 - [ ] data descriptors, read and `-D` write
       partly done: the read half is checked. zipfile's non-seekable path is
       the forge, since zip 3.0 will not write a data descriptor to a file,

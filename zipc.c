@@ -1299,14 +1299,14 @@ static void extract_one(const Ent *t, const Buf *o)
  * streaming writer would have to seek back, and PLAN.md lists streaming as a
  * non-goal rather than pretending.
  *
- * Only STORE is written here.  The deflater is the next item, and `-c`
- * without `-0` exits 3 rather than quietly storing what the contract says is
- * deflated: an archive that is four times the size the caller expected is a
- * wrong answer, not a slow one.
+ * Both methods are written: STORE under `-0`, and otherwise one fixed-
+ * Huffman DEFLATE block per member with a fallback to STORE when that came
+ * out no smaller.
  */
 static Buf arc;			/* local headers and member data, in order */
 static Buf cdir;		/* central directory, same order */
 static uint64_t nwrit;
+static int storing;		/* -0: store every member, do not deflate */
 
 /* Zip64 is PLAN item 14.  Until it exists, anything that would need it is
  * refused up front -- before a byte is written, since nothing leaves memory
@@ -1478,6 +1478,197 @@ static int read_whole(const char *path, Buf *b)
 	return 1;
 }
 
+/* ============================== deflating =============================== */
+
+/* One fixed-Huffman block over the whole member, with greedy matches found
+ * through a hash chain.  Fixed codes rather than dynamic ones: the block
+ * header is then three bits and there is no code-length alphabet to write,
+ * which is the smallest encoder that still compresses.  Dynamic blocks are
+ * the rest of PLAN item 12 and are what the ratios below are short of.
+ *
+ * Every byte of this has to be read back by Info-ZIP, which is a stronger
+ * check than anything on the read side: there the oracle and zipc are
+ * arguing about bytes a third program wrote, and here unzip has to accept
+ * bytes zipc invented.
+ *
+ * Deterministic by construction rather than by a flag.  gitobj's packfile
+ * writer had to deal with git's delta search being threaded, so its fixtures
+ * needed --threads=1 and its own search had to be made reproducible; there
+ * is one thread here, the chain is walked in one order, the first longest
+ * match wins, and the only state that outlives a member is reset below.  A
+ * deflater whose output is not a function of its input alone cannot have
+ * anything asserted about it. */
+#define DWIN	32768		/* the window DEFLATE distances can reach */
+#define DHBITS	15
+#define DHSIZE	(1u << DHBITS)
+#define DCHAIN	128		/* chain positions tried per input position */
+#define DMIN	3		/* shortest match a length code can express */
+#define DMAX	258		/* longest */
+
+/* Indexed by a hash and by a masked position, so every slot is addressable
+ * and neither is a buffer larger than its data: the Makefile's overread
+ * target is about reads past what was written, and a hash table has no such
+ * end to walk off. */
+static int32_t dhead[DHSIZE];
+static int32_t dprev[DWIN];
+
+static unsigned dhash(const uint8_t *p)
+{
+	return (((unsigned)p[0] << 10) ^ ((unsigned)p[1] << 5) ^ p[2]) &
+	    (DHSIZE - 1);
+}
+
+/* The bit writer.  DEFLATE packs everything LSB-first inside a byte, and the
+ * accumulator holds at most 7 left-over bits plus a 13-bit field. */
+typedef struct { Buf *o; uint32_t acc; int cnt; } Bw;
+
+static void wbits(Bw *w, unsigned v, int n)
+{
+	w->acc |= (uint32_t)v << w->cnt;
+	w->cnt += n;
+	while (w->cnt >= 8) {
+		bput(w->o, w->acc & 0xff);
+		w->acc >>= 8;
+		w->cnt -= 8;
+	}
+}
+
+static void wflush(Bw *w)
+{
+	if (w->cnt)
+		bput(w->o, w->acc & 0xff);
+	w->acc = 0;
+	w->cnt = 0;
+}
+
+/* A Huffman code travels most significant bit first, which is the opposite
+ * of every other field in the format (RFC 1951 3.1.1).  Getting this the
+ * wrong way round produces a stream that is self-consistent and that no
+ * other decoder will read, which is exactly why the oracle is the check. */
+static void wcode(Bw *w, unsigned code, int n)
+{
+	unsigned r = 0;
+	for (int i = 0; i < n; i++)
+		r |= ((code >> i) & 1u) << (n - 1 - i);
+	wbits(w, r, n);
+}
+
+/* RFC 1951 3.2.6's fixed literal/length code: 0..143 in 8 bits from 0x30,
+ * 144..255 in 9 from 0x190, 256..279 in 7 from 0, 280..287 in 8 from 0xc0. */
+static void wlit(Bw *w, int s)
+{
+	if (s < 144)
+		wcode(w, 0x30u + (unsigned)s, 8);
+	else if (s < 256)
+		wcode(w, 0x190u + (unsigned)s - 144, 9);
+	else if (s < 280)
+		wcode(w, (unsigned)s - 256, 7);
+	else
+		wcode(w, 0xc0u + (unsigned)s - 280, 8);
+}
+
+/* The largest code whose base is not above the value.  lbase[28] is 258 and
+ * lbase[27] is 227 with five extra bits, so a length of 258 takes code 28
+ * and 257 takes 27 with an extra of 30; the two overlap and the longer match
+ * has to pick the shorter encoding. */
+static int lcode(unsigned len)
+{
+	int c = 28;
+	while (c && lbase[c] > len)
+		c--;
+	return c;
+}
+
+static int dcode(unsigned dist)
+{
+	int c = 29;
+	while (c && dbase[c] > dist)
+		c--;
+	return c;
+}
+
+/* Appends one raw DEFLATE stream for s[0..n) to o. */
+static void deflate_fixed(const uint8_t *s, size_t n, Buf *o)
+{
+	Bw w = { o, 0, 0 };
+
+	/* Reset, so that a member's stream is a function of that member and
+	 * not of what was compressed before it in the same run.  dprev is
+	 * not reset and does not need to be: a chain starts at dhead, which
+	 * is empty here, so nothing written by an earlier member can be
+	 * reached from this one. */
+	for (unsigned k = 0; k < DHSIZE; k++)
+		dhead[k] = -1;
+
+	wbits(&w, 1, 1);	/* BFINAL: one block for the whole member */
+	wbits(&w, 1, 2);	/* BTYPE 01: fixed Huffman codes */
+
+	size_t i = 0;
+	while (i < n) {
+		unsigned best = 0;
+		size_t at = 0;
+
+		if (n - i >= DMIN) {
+			unsigned h = dhash(s + i);
+			unsigned max = n - i > DMAX ? DMAX : (unsigned)(n - i);
+			int32_t m = dhead[h];
+			for (int k = 0; k < DCHAIN && m >= 0; k++) {
+				size_t d = i - (size_t)m;
+				if (!d || d > DWIN)
+					break;
+				unsigned len = 0;
+				while (len < max && s[(size_t)m + len] == s[i + len])
+					len++;
+				if (len > best) {
+					best = len;
+					at = (size_t)m;
+					if (len == max)
+						break;
+				}
+				/* The chain lives in a window-sized array, so
+				 * a link can have been overwritten by a
+				 * position DWIN further on.  Requiring it to
+				 * decrease both ends the walk and keeps the
+				 * output a function of the input: a stale
+				 * link is still only ever a candidate, since
+				 * the bytes are compared before it is used. */
+				int32_t p = dprev[(size_t)m & (DWIN - 1)];
+				if (p >= m)
+					break;
+				m = p;
+			}
+			dprev[i & (DWIN - 1)] = dhead[h];
+			dhead[h] = (int32_t)i;
+		}
+
+		if (best >= DMIN) {
+			unsigned d = (unsigned)(i - at);
+			int lc = lcode(best), dc = dcode(d);
+
+			wlit(&w, 257 + lc);
+			wbits(&w, best - lbase[lc], lext[lc]);
+			wcode(&w, (unsigned)dc, 5);
+			wbits(&w, d - dbase[dc], dext[dc]);
+			/* The positions inside the match are inserted too, or
+			 * a match starting one byte in is never found and a
+			 * file of one repeated line compresses badly. */
+			for (unsigned k = 1; k < best; k++) {
+				if (i + k + DMIN > n)
+					break;
+				unsigned hh = dhash(s + i + k);
+				dprev[(i + k) & (DWIN - 1)] = dhead[hh];
+				dhead[hh] = (int32_t)(i + k);
+			}
+			i += best;
+		} else {
+			wlit(&w, s[i]);
+			i++;
+		}
+	}
+	wlit(&w, 256);		/* end of block */
+	wflush(&w);
+}
+
 /* One member: the local file header, the data, and the central directory
  * record that will be appended after all of them.  The two records repeat
  * most of their fields, and they are written from the same local variables
@@ -1488,6 +1679,7 @@ static void emit(const char *path, const char *name, int isdir,
 		 const struct stat *st)
 {
 	static Buf data;	/* reused: one member's bytes at a time */
+	static Buf comp;	/* reused: that member's deflate stream */
 	uint32_t crc = 0;
 
 	data.n = 0;
@@ -1510,37 +1702,63 @@ static void emit(const char *path, const char *name, int isdir,
 	if (!isdir)
 		crc = crc32b(data.p, data.n);
 
+	/* The per-member fallback the contract asks for.  A file that does
+	 * not compress comes out of a deflater slightly larger than it went
+	 * in, and storing it is then both smaller and faster to read; the
+	 * decision is per member because an archive holds both kinds.  An
+	 * empty member has nothing to deflate and the block header alone
+	 * would be three bytes of nothing. */
+	unsigned method = 0;
+	const uint8_t *body = data.p;
+	size_t blen = data.n;
+	if (!isdir && !storing && data.n) {
+		comp.n = 0;
+		deflate_fixed(data.p, data.n, &comp);
+		/* Sized to the stream, like the other buffers in this file:
+		 * bneed() rounds the capacity up to 64 KiB and a read past
+		 * the end of a 13-byte stream would be invisible. */
+		btrim(&comp);
+		if (comp.n < data.n) {
+			method = 8;
+			body = comp.p;
+			blen = comp.n;
+		}
+	}
+
 	unsigned dosdate, dostime;
 	dos_from(st->st_mtime, &dosdate, &dostime);
 	unsigned flags = utf8_name(name) ? 0x0800u : 0u;
-	uint32_t sz = (uint32_t)data.n;
+	/* 2.0 is the version that introduced DEFLATE; a stored member says
+	 * 1.0, which is what unzip -Z reports and what zip itself writes. */
+	unsigned need = method == 8 ? 20 : 10;
+	uint32_t sz = (uint32_t)data.n, csz = (uint32_t)blen;
 	uint64_t off = arc.n;
 
 	bu32(&arc, SIG_LOCAL);
-	bu16(&arc, 10);		/* version needed: 1.0, STORE, no Zip64 */
+	bu16(&arc, need);
 	bu16(&arc, flags);
-	bu16(&arc, 0);		/* method 0, STORE */
+	bu16(&arc, method);
 	bu16(&arc, dostime);
 	bu16(&arc, dosdate);
 	bu32(&arc, crc);
-	bu32(&arc, sz);		/* compressed == uncompressed, for STORE */
+	bu32(&arc, csz);	/* equal, for STORE */
 	bu32(&arc, sz);
 	bu16(&arc, (unsigned)nl);
 	bu16(&arc, 0);		/* no extra field */
 	bwrite(&arc, name, nl);
-	bwrite(&arc, data.p, data.n);
+	bwrite(&arc, body, blen);
 
 	bu32(&cdir, SIG_CENT);
 	/* Made by Unix (3) version 3.0, which is what tells unzip that the
 	 * high 16 bits of the external attributes are a st_mode. */
 	bu16(&cdir, 3 << 8 | 30);
-	bu16(&cdir, 10);
+	bu16(&cdir, need);
 	bu16(&cdir, flags);
-	bu16(&cdir, 0);
+	bu16(&cdir, method);
 	bu16(&cdir, dostime);
 	bu16(&cdir, dosdate);
 	bu32(&cdir, crc);
-	bu32(&cdir, sz);
+	bu32(&cdir, csz);
 	bu32(&cdir, sz);
 	bu16(&cdir, (unsigned)nl);
 	bu16(&cdir, 0);		/* extra */
@@ -1705,17 +1923,18 @@ static char *top_name(const char *path)
  * and did nothing. A usage message is a promise about the binary it ships
  * with, not about the plan. */
 static const char USAGE[] =
-    "usage: zipc -c0 [-f ARCHIVE] PATH... |\n"
+    "usage: zipc -c [-0] [-f ARCHIVE] PATH... |\n"
     "       zipc -t|-T|-x [-v] [-f ARCHIVE] [-C DIR]\n"
     "  -c  create an archive of PATH..., directories recursed in sorted order\n"
-    "  -0  store, do not deflate; required by -c until the deflater exists\n"
+    "  -0  store, do not deflate; without it each member is deflated and\n"
+    "      falls back to stored when deflating made it bigger\n"
     "  -t  list the central directory; -tv long-form\n"
     "  -T  test: decompress every member and check its CRC-32, write nothing\n"
     "  -x  extract into -C DIR, or the current directory\n"
     "  -C  where -x writes; created if it is missing\n"
     "  -f  archive file; '-' or omitted means stdin for -t/-T, stdout for -c\n"
     "not implemented yet, and refused rather than ignored:\n"
-    "  deflating (-c without -0)    -D  data descriptors     -Z  force Zip64\n"
+    "  -D  data descriptors     -Z  force Zip64\n"
     "exit 0 on success, 1 if a member was refused or skipped, 2 if the\n"
     "archive is not parseable, 3 if the mode asked for is not implemented.\n";
 
@@ -1797,15 +2016,7 @@ int main(int argc, char **argv)
 	if (destdir && mode != 'x')
 		bad("-C only means anything with -x");
 	if (mode == 'c') {
-		/* The contract says -c deflates and falls back to STORE per
-		 * member.  Only the STORE half is written, so -c without -0
-		 * refuses instead of quietly producing an archive several
-		 * times the size the caller asked for. */
-		if (!store) {
-			warn_("deflating is not implemented yet "
-			      "(PLAN item 12); pass -0 to store");
-			return 3;
-		}
+		storing = store;
 		if (i >= argc)
 			bad("-c needs at least one path to put in the archive");
 		for (; i < argc; i++) {
