@@ -950,6 +950,19 @@ are only ever invoked by `t/run.sh`.
       check had a second half no request could reach, and with the boundary
       test deleted a file outside the document root was served while the
       suite reported 346 passed and 0 failed.
+      found: three arms that cannot fire on this kernel, which is what
+      asking httpd's question properly turned up. descend refuses on
+      ELOOP || ENOTDIR and Linux checks O_DIRECTORY before O_NOFOLLOW, so
+      a symlink at a component is ENOTDIR and the ELOOP arm never runs:
+      deleted, the suite is still 538 passed, 0 failed, where deleting
+      ENOTDIR fails 8. The leaf's EEXIST || ELOOP is the same one function
+      on, since O_CREAT|O_EXCL on a symlink is EEXIST by POSIX; deleting
+      ELOOP is green and deleting EEXIST fails 3. And O_NOFOLLOW on the
+      leaf openat makes no observable difference for that reason, which is
+      the opposite of what the comment beside it claimed. All three are
+      correct portable code and all three stay; what has gone is the claim
+      that anything here tests them. Recorded in the README's
+      cannot-fire list rather than given a fixture that cannot be built.
       remains: three, printed by the run: the two guards that cannot fire
       and out of memory, which needs an allocator that says no. A ulimit -v
       small enough to make xmalloc fail is not the same number under the

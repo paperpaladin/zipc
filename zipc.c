@@ -1168,7 +1168,15 @@ static int destfd = -1;
 /* Create the component if it is missing, then open it without following a
  * link.  A component that exists as a symlink fails here: the mkdirat says
  * EEXIST and the openat refuses to traverse it.  Same for one that exists as
- * a file, which is ENOTDIR. */
+ * a file.
+ *
+ * Both of those arrive as ENOTDIR on Linux, and only ENOTDIR: O_DIRECTORY is
+ * checked before O_NOFOLLOW, so a symlink does not come back as ELOOP here
+ * even though POSIX specifies ELOOP for O_NOFOLLOW on a symlink and FreeBSD
+ * and macOS return it.  Measured: with the ELOOP arm deleted the suite is
+ * still 538 passed, 0 failed, and with ENOTDIR deleted 8 assertions go red.
+ * The arm stays for the kernels that follow the standard; what is not true
+ * is that anything here tests it. */
 static int descend(int dfd, const char *comp, const char *name)
 {
 	if (mkdirat(dfd, comp, 0777) < 0 && errno != EEXIST) {
@@ -1269,8 +1277,16 @@ static void extract_one(const Ent *t, const Buf *o)
 			perm = (t->extattr >> 16) & 0777;
 		/* O_EXCL, not truncate: whatever is already there under this
 		 * name is not something this archive said anything about, and
-		 * it may be a symlink out of the destination.  O_NOFOLLOW as
-		 * well, so the refusal does not depend on O_EXCL alone. */
+		 * it may be a symlink out of the destination.
+		 *
+		 * O_NOFOLLOW as well, which this comment used to say meant
+		 * the refusal does not depend on O_EXCL alone.  Measured, it
+		 * does: POSIX has O_CREAT|O_EXCL fail with EEXIST when the
+		 * name is a symlink, so the ELOOP arm below cannot be reached
+		 * and dropping O_NOFOLLOW leaves the suite green at 538.
+		 * Dropping EEXIST instead fails 3.  Two flags where one would
+		 * do is worth keeping; a comment claiming a measurement
+		 * nobody made is not. */
 		int fd = openat(dfd, leaf,
 				O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, perm);
 		if (fd < 0 && (errno == EEXIST || errno == ELOOP))

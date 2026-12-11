@@ -745,6 +745,27 @@ Two cannot fire at any input, which is worth more than a fixture would be:
   4096. The field is 16 bits and the check is correct; nothing this program
   can be handed reaches it.
 
+Three more cannot fire on this kernel, which is a different claim, and all
+three were found by asking httpd's question of this resolver: its
+containment check had a second half no request could reach, and with the
+boundary test deleted a file outside the document root was served while its
+suite reported 346 passed and 0 failed. Here the halves are errno arms, and
+the suite stays green at 538 passed with each of them deleted:
+
+- `descend` refuses on `ELOOP || ENOTDIR`. Linux checks `O_DIRECTORY`
+  before `O_NOFOLLOW`, so `openat` on a symlink standing at a path
+  component returns ENOTDIR, and the ELOOP arm never runs. POSIX specifies
+  ELOOP for `O_NOFOLLOW` on a symlink, and FreeBSD and macOS return it, so
+  the arm stays.
+- the leaf's `EEXIST || ELOOP` is the same thing one function on. With
+  `O_CREAT|O_EXCL` a symlink under the member's name is EEXIST, which POSIX
+  requires, so ELOOP cannot arrive. Deleting EEXIST instead fails 3.
+- `O_NOFOLLOW` on the leaf `openat` makes no observable difference for the
+  same reason: `O_CREAT|O_EXCL` already refuses the link. It is kept as the
+  second of two flags rather than removed to leave the refusal resting on
+  one, and the comment in the source used to claim the refusal did not
+  depend on O_EXCL alone, which is the opposite of what was measured.
+
 ## Still to come
 
 Dynamic Huffman codes, data descriptors and Zip64 on the write side. The
