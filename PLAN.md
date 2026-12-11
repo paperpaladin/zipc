@@ -108,7 +108,7 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 607 assertions, 243 pass against a stand-in that prints nothing and
+Of the 613 assertions, 247 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 72 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
@@ -650,6 +650,24 @@ turn it into 40 halts.
       the DOS date in the headers depends on TZ: the same tree under
       TZ=Asia/Tokyo gives a different archive digest. The digest is of the
       member's compressed bytes, which carry no date.
+      landed: the version-needed field, which no comparison in the file
+      had looked at: cd_agree diffs six fields and that is not one of them.
+      2.0 for a deflated member and 1.0 for a stored one, per member.
+      Info-ZIP is the oracle for that rather than our reading of APPNOTE:
+      zip -9 over the same tree writes 10 on all 33 of its stored members
+      and 20 on the 4 it deflated, and the suite asserts the rule on zip's
+      archives as well as on ours, because "every deflated member says 20"
+      is also true of an archive holding none. zipc deflates three of those
+      members where zip -9 deflates four, so both counts are asserted and
+      neither is compared against the other. Watched red by writing 10
+      everywhere: 1, naming the three members that contradict the rule.
+      found: two comments of mine made claims nothing tested, which is
+      zstdf's finding arriving in code written the same day. One was this
+      field's agreement with zip. The other said an empty data descriptor
+      on a directory member is legal and read by unzip, which was true and
+      unmeasured: with the flag extended to directories, unzip -t exits 0,
+      unzip extracts the tree identically and testzip() returns None. Both
+      comments say measured now, and the first one is a check.
       remains: dynamic Huffman codes, which is what the output size is
       short of. Over 5 MB of word soup zipc writes 560,087 bytes where
       zip -9 writes 356,279, measured. Also unmeasured: how much of that

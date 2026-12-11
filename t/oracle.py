@@ -172,6 +172,19 @@ def cmd_flags(path):
             out('%s\t0x%04x' % (i.filename, i.flag_bits))
 
 
+def cmd_versions(path):
+    """name<TAB>method<TAB>version needed to extract.
+
+    Not folded into `info`, whose six fields are diffed against zipinfo's
+    and against zipc -tvv: a seventh column there would have to be parsed
+    out of zipinfo -v as well, and this field is wanted on its own.
+    """
+    with zipfile.ZipFile(path) as z:
+        for i in sorted(z.infolist(), key=lambda i: i.filename):
+            out('%s\t%d\t%d' % (i.filename, i.compress_type,
+                                 i.extract_version))
+
+
 def cmd_localhdr(path):
     """name<TAB>local flag bits<TAB>local crc<TAB>local csize<TAB>local usize.
 

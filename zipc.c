@@ -1756,17 +1756,24 @@ static void emit(const char *path, const char *name, int isdir,
 	unsigned dosdate, dostime;
 	dos_from(st->st_mtime, &dosdate, &dostime);
 	unsigned flags = utf8_name(name) ? 0x0800u : 0u;
-	/* 2.0 is the version that introduced DEFLATE; a stored member says
-	 * 1.0, which is what unzip -Z reports and what zip itself writes. */
+	/* 2.0 is the version that introduced DEFLATE, and the field is per
+	 * member rather than per archive.  Measured against zip -9 over the
+	 * same tree: 10 on all 33 of its stored members and 20 on the 4 it
+	 * deflated, and zip -0 writes 10 on everything.  The suite asserts
+	 * that on zip's archives as well as on ours, since "every deflated
+	 * member says 20" is also true of an archive holding none. */
 	unsigned need = method == 8 ? 20 : 10;
 	uint32_t sz = (uint32_t)data.n, csz = (uint32_t)blen;
 	uint64_t off = arc.n;
 
 	/* With bit 3 set the three fields below are zero in the local header
 	 * and the real values follow the data.  A directory member has no
-	 * data, so it gets no descriptor and no bit: an empty descriptor is
-	 * legal and `unzip` reads it, but zip does not write one and there is
-	 * nothing to stream. */
+	 * data, so it gets no descriptor and no bit.  That is a choice rather
+	 * than a requirement, and it was measured rather than assumed: with
+	 * this line changed to flag directories too, unzip -t exits 0, unzip
+	 * extracts the tree identically and zipfile's testzip() returns None,
+	 * so an empty descriptor is read by both.  zip does not write one and
+	 * there is nothing to stream, so neither does this. */
 	int dd = ddesc && !isdir;
 	bu32(&arc, SIG_LOCAL);
 	bu16(&arc, need);

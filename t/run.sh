@@ -1512,6 +1512,35 @@ eq "deflate: ... and it was a deflated member, not a stored one" \
 eq "deflate: -c0 leaves every member of the same tree stored" \
 	"$(python3 "$ORACLE" info "$TMP/w.zip" | awk -F'\t' '$2!=0' | wc -l)" 0
 
+# The version-needed field, which no comparison in this file had looked at:
+# cd_agree diffs six fields and that is not one of them.  2.0 is the
+# version that introduced DEFLATE, so a deflated member needs 2.0 and a
+# stored one 1.0, and the field is per member rather than per archive.
+#
+# Info-ZIP is the oracle for that and not our reading of APPNOTE: zip -9
+# over the same tree writes 10 on every stored member and 20 on the one it
+# deflated, and zip -0 writes 10 on all of them.  Asserted on zip's own
+# archives as well as on ours, because "every deflated member says 20" is
+# also true of an archive with no deflated member in it.
+(cd "$TMP/wt" && rm -f ../iz9.zip && zip -q -9 -X -r ../iz9.zip w)
+vcheck() {
+	python3 "$ORACLE" versions "$2" >"$TMP/vers.txt"
+	eq "versions: $1 says 1.0 on every stored member and 2.0 on every deflated one" \
+		"$(awk -F'\t' '($2==0 && $3!=10) || ($2==8 && $3!=20)' \
+			"$TMP/vers.txt" | wc -l)" 0
+	eq "versions: $1 ... over $3 stored and $4 deflated members" \
+		"$(awk -F'\t' '$2==0' "$TMP/vers.txt" | wc -l) $(awk -F'\t' \
+			'$2==8' "$TMP/vers.txt" | wc -l)" "$3 $4"
+}
+# The counts differ between the two archives and that is not a defect:
+# over the same eleven files and twenty-six directories zipc deflates
+# three members and zip -9 deflates four, so one member is one zip thinks
+# worth compressing and the fallback here does not.  Both counts are
+# asserted rather than compared with each other.
+vcheck "zipc -c" "$TMP/wdef.zip" 34 3
+vcheck "zip -9" "$TMP/iz9.zip" 33 4
+vcheck "zipc -c0" "$TMP/w.zip" 37 0
+
 # --------------------------------------------------------------------- #
 # 6e. the deflater's output is a function of its input                  #
 # --------------------------------------------------------------------- #
@@ -2670,7 +2699,7 @@ sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 604
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 610
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -2758,6 +2787,10 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# one is nothing having been written.  The assertion that reads the
 	# method column goes red.
 	#
+	# 243 -> 247 with the version-needed field: the three assertions that
+	# no member contradicts the rule are 0 = 0 over an archive that is
+	# not there, and each is beside a count of the members that goes red.
+	#
 	# 237 -> 243 with the local-header Zip64 field.  Five are zipfile
 	# writing the archive and unzip reading it, which is the half zipc is
 	# not in, and one is -x exiting 0.
@@ -2776,8 +2809,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# against the stand-in.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 243 of these, and no more" \
-		"$selfpass" 243
+	eq "harness: the stand-in run passes 247 of these, and no more" \
+		"$selfpass" 247
 fi
 
 echo

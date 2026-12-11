@@ -183,9 +183,9 @@ and it indexes the current member's own buffer where it is a candidate the
 fresh chain already holds. Deleting the reset leaves the digest where it
 was, with the small member first and with it last.
 
-`make test`: **607 passed, 0 failed**, and then `make overread` and `make
+`make test`: **613 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
-and UBSan and must also be green: 607 there too, in 71 seconds, with nothing
+and UBSan and must also be green: 613 there too, in 71 seconds, with nothing
 on stderr. That run is the one the DEFLATE sweep made worth repeating, since
 it walks the decoder's error paths rather than only its successful ones.
 
@@ -226,8 +226,8 @@ happened to `tarx`.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **243 of the 605
-assertions pass against it**. Those 243 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **247 of the 611
+assertions pass against it**. Those 247 are not reading zipc:
 
 - 100 name an oracle, a forge or `zipc.c` in their own description, and are
   facts about those rather than about the binary. `unzip -t` accepting an
@@ -417,6 +417,9 @@ vendored, not linked.
   stored for any member the deflater did not make smaller
 - the CRC-32 and both sizes in every header, or, under `-D`, three zeros in
   the local header and the real values in a descriptor after the data
+- the version needed to extract, per member: 2.0 for a deflated one and
+  1.0 for a stored one, which is what `zip` writes member by member over
+  the same tree and is asserted on its archives as well as on ours
 - the mtime as a DOS date and time, clamped at both ends: a pre-1980 mtime
   is written as 1980-01-01 rather than wrapped into the 2060s
 - general-purpose bit 11 on a member name that is valid UTF-8 and not
