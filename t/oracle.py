@@ -11,6 +11,7 @@ and a size be written verbatim, which is exactly what makes it a forge.
 Everything is a subcommand so t/run.sh stays readable; run with no arguments
 for the list.  Standard library only.
 """
+import hashlib
 import io
 import os
 import random
@@ -106,6 +107,26 @@ def cmd_info(path):
                                             i.CRC & 0xffffffff,
                                             i.compress_size, i.file_size,
                                             i.header_offset))
+
+
+def cmd_rawsha(path, name):
+    """sha256 of one member's COMPRESSED bytes, located by zipfile's reading
+    of the local header rather than by any assumption about the layout.
+
+    A digest of the generated material, not of a report about it.  derx's
+    determinism check compared two fuzzer logs, and the logs differ on the
+    line that echoes the seed, so it passed while --seed was unwired.
+    """
+    with zipfile.ZipFile(path) as z:
+        i = z.getinfo(name)
+    with open(path, 'rb') as f:
+        f.seek(i.header_offset)
+        nl, el = struct.unpack('<HH', f.read(30)[26:30])
+        f.seek(i.header_offset + 30 + nl + el)
+        raw = f.read(i.compress_size)
+    if len(raw) != i.compress_size:
+        sys.exit('short read: %d of %d' % (len(raw), i.compress_size))
+    out(hashlib.sha256(raw).hexdigest())
 
 
 def cmd_testzip(path):

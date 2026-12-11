@@ -104,7 +104,7 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 521 assertions, 206 pass against a stand-in that prints nothing and
+Of the 527 assertions, 207 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 71 of the 74 distinct diagnostics zipc.c can print are provoked by the run,
@@ -556,6 +556,38 @@ are only ever invoked by `t/run.sh`.
       which is "no member was deflated to more than its own size", the
       assertion counted the safe way round. Seven members come out larger
       than the files they hold.
+      landed: the determinism measurement, in section 6e. Two runs of -c
+      byte-identical; the compressed bytes of one member against a sha256
+      written down beside them; and the same member's stream unchanged
+      when another member is compressed before it. The fixture is 210 KB
+      of words drawn by a linear congruential generator with a written-down
+      seed rather than by random.choice, so it is the same bytes in every
+      version of Python, and it is mixed text rather than a pattern: over a
+      repeating pattern the first chain entry already gives a
+      maximum-length match and the encoder's choices stop mattering, which
+      is why the first two fixtures could not see a change in the chain
+      depth at all.
+      found: the digest is the only thing in the suite that can see the
+      encoder's choices. With DCHAIN at 8 instead of 128 the same member
+      comes out 60,316 bytes instead of 45,149 with a different digest, and
+      unzip, zipinfo and zipfile accept both without a word; that
+      assertion and the size beside it go red and nothing else does.
+      found: clearing the hash heads between members is not observable, so
+      the assertion about it is not a witness that it is load-bearing. A
+      stale head holds a position index, and an index is used only after
+      the distance has been checked against the window and the bytes at it
+      compared, and it indexes the CURRENT member's buffer, where it is a
+      candidate the fresh chain already holds. Measured with the reset
+      deleted and the small member both first and last: the digest does not
+      move. The reset saves a wasted walk and makes the property true by
+      construction; the property holds without it. Said here rather than
+      left as a fixture that looked like it would work, which is sockv's
+      lesson about a planted read a fixture cannot see.
+      found: a pinned sha256 of the whole ARCHIVE is not reproducible,
+      which the first version of this was. dos_from uses localtime_r, so
+      the DOS date in the headers depends on TZ: the same tree under
+      TZ=Asia/Tokyo gives a different archive digest. The digest is of the
+      member's compressed bytes, which carry no date.
       remains: dynamic Huffman codes, which is what the output size is
       short of. Over 5 MB of word soup zipc writes 560,087 bytes where
       zip -9 writes 356,279, measured. Also unmeasured: how much of that

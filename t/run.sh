@@ -1386,6 +1386,89 @@ eq "deflate: -c0 leaves every member of the same tree stored" \
 	"$(python3 "$ORACLE" info "$TMP/w.zip" | awk -F'\t' '$2!=0' | wc -l)" 0
 
 # --------------------------------------------------------------------- #
+# 6e. the deflater's output is a function of its input                  #
+# --------------------------------------------------------------------- #
+# An encoder whose output is not reproducible cannot have anything asserted
+# about it, and every check above is then about whichever stream came out
+# this time.  gitobj hit the other end of the same problem: git's delta
+# search is threaded, so the same pack came out 76 entries one run and 75
+# the next, its fixtures need --threads=1, and its own writer had to be made
+# reproducible by construction rather than by a flag.
+#
+# The fixture is 210 KB of words drawn by a linear congruential generator
+# with a written-down seed, rather than by random.choice, because the point
+# is a file that is the same bytes on every machine and in every version of
+# Python.  Mixed text and not a repeating pattern: a pattern gives the
+# first chain entry a maximum-length match and the encoder's choices stop
+# mattering, which is what made the first two fixtures here unable to see a
+# change in the chain depth at all.
+mkdir -p "$TMP/det/one" "$TMP/det/two"
+python3 -I -c "
+import sys
+w = ('alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu '
+     'nu xi omicron pi').split()
+x = 0x5eed1951
+o = []
+for _ in range(40000):
+    x = (x * 1103515245 + 12345) & 0xffffffff
+    o.append(w[(x >> 16) % len(w)])
+open(sys.argv[1] + '/mixed.txt', 'w').write(' '.join(o))
+open(sys.argv[2] + '/mixed.txt', 'w').write(' '.join(o))
+open(sys.argv[2] + '/a-first.txt', 'w').write('a member compressed first\n')
+" "$TMP/det/one" "$TMP/det/two"
+eq "determinism: the fixture is the same 209,953 bytes on any machine" \
+	"$(wc -c <"$TMP/det/one/mixed.txt") $(cmp -s "$TMP/det/one/mixed.txt" \
+		"$TMP/det/two/mixed.txt" && echo same)" "209953 same"
+# A fixed mtime, so the DOS date and time in the headers are fixed too and
+# the whole archive can be compared rather than only the member's stream.
+touch -d '2001-02-03 04:05:06' "$TMP/det/one/mixed.txt" \
+	"$TMP/det/two/mixed.txt" "$TMP/det/two/a-first.txt"
+
+(cd "$TMP/det/one" && "$ZIPC" -c -f ../d1.zip mixed.txt)
+(cd "$TMP/det/one" && "$ZIPC" -c -f ../d2.zip mixed.txt)
+assert "determinism: two runs of -c give byte-identical archives" \
+	cmp "$TMP/det/d1.zip" "$TMP/det/d2.zip"
+assert "determinism: unzip -t accepts the one the digest is taken from" \
+	unzip -tqq "$TMP/det/d1.zip"
+
+# The digest of the compressed bytes, against a literal.  Nothing else in
+# this file can see a change in the encoder's choices: the stream below is
+# 45,149 bytes and a chain depth of 8 instead of 128 makes it 60,316, and
+# unzip, zipinfo and zipfile accept both without a word.  Measured, with
+# DCHAIN at 8: this assertion and the size beside it go red and nothing
+# else in the suite does.
+#
+# So the literal has to be updated by hand when the encoder is deliberately
+# changed, which is the point of it.  derx's determinism check compared two
+# fuzzer logs and the logs differ on the line echoing the seed, so it
+# passed while --seed was unwired; a digest of the material it generated
+# would not have.
+eq "determinism: the stream's sha256 is the one written down here" \
+	"$(python3 "$ORACLE" rawsha "$TMP/det/d1.zip" mixed.txt)" \
+	b8cf150a24b78460c1b7285936173124d6073a8a1637062583def17a7b71bfdd
+eq "determinism: ... and it is 45,149 bytes, printed so a move can be read" \
+	"$(python3 "$ORACLE" info "$TMP/det/d1.zip" | awk -F'\t' '{print $4}')" \
+	45149
+
+# The same member after another one, which is the half about state that
+# outlives a member.  deflate_fixed clears the hash heads for this reason.
+(cd "$TMP/det/two" && "$ZIPC" -c -f ../d3.zip a-first.txt mixed.txt)
+eq "determinism: the same member's stream is the same after another member" \
+	"$(python3 "$ORACLE" rawsha "$TMP/det/d3.zip" mixed.txt)" \
+	b8cf150a24b78460c1b7285936173124d6073a8a1637062583def17a7b71bfdd
+# What that assertion is NOT: a witness that the clearing is load-bearing.
+# With the loop that resets dhead deleted, the digest does not move, and
+# the reason is worth writing down rather than leaving as a fixture that
+# looked like it would work.  A stale head from an earlier member holds a
+# position index, and a position index is only ever used after the distance
+# is checked against the window and the bytes at it are compared against
+# the bytes here -- and it indexes THIS member's buffer, where it is a
+# perfectly good candidate the fresh chain already holds.  So the reset
+# saves a wasted walk and makes the property true by construction; the
+# property is also true without it.  Measured both orders, the small member
+# first and last.
+
+# --------------------------------------------------------------------- #
 # 7. truncation: every prefix of a real archive                         #
 # --------------------------------------------------------------------- #
 # A ZIP keeps its index at the end, so every proper prefix of one is an
@@ -2311,7 +2394,7 @@ sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 518
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 524
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -2383,10 +2466,14 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# paired with a diff or a method count off zipfile that the stand-in
 	# fails.  The one that left is `-c without -0 writes no archive`,
 	# which a program that writes nothing satisfied.
+	#
+	# 206 -> 207 with the determinism section, and the one is the
+	# assertion count, which the stand-in run makes as well.  None of the
+	# six determinism assertions passes against it.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 206 of these, and no more" \
-		"$selfpass" 206
+	eq "harness: the stand-in run passes 207 of these, and no more" \
+		"$selfpass" 207
 fi
 
 echo

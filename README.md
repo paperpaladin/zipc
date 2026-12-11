@@ -129,9 +129,36 @@ and `read()` all run over the deflated archive too, and the methods are
 counted off `zipfile`'s reading of them so that a deflater which never ran
 and a fallback which never fired are both red.
 
-`make test`: **521 passed, 0 failed**, and then `make overread` and `make
+No oracle can grade the encoder's *choices*, only its output's legality, so
+that half rests on the output being a function of the input and on a digest
+written down here. Over a 210 KB fixture of words drawn by a linear
+congruential generator with a fixed seed, the member's compressed bytes are
+`b8cf150a...` and 45,149 of them; with the match-finder chain walked 8 deep
+instead of 128 the same file comes out 60,316 bytes with a different
+digest, and `unzip`, `zipinfo` and `zipfile` accept both without a word.
+That assertion and the size beside it are the only two in the suite that go
+red for it, measured. The literal therefore has to be edited by hand
+whenever the encoder is deliberately changed, which is what makes it worth
+having: `derx`'s determinism check compared two fuzzer logs, and the logs
+differ on the line that echoes the seed, so it passed while `--seed` was
+unwired.
+
+The deflater is deterministic by construction and not by a flag: one
+thread, one chain walked in one order, the first longest match wins, and
+the hash heads are cleared between members. `gitobj` had the other end of
+this problem, where git's own delta search is threaded and the same pack
+came out 76 entries one run and 75 the next. Clearing the heads turns out
+not to be observable, which is written down in the suite beside the
+assertion rather than left as a fixture that looked like it would work: a
+stale head holds a position index, and an index is only used after the
+distance has been checked against the window and the bytes at it compared,
+and it indexes the current member's own buffer where it is a candidate the
+fresh chain already holds. Deleting the reset leaves the digest where it
+was, with the small member first and with it last.
+
+`make test`: **527 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
-and UBSan and must also be green: 521 there too, in 71 seconds, with nothing
+and UBSan and must also be green: 527 there too, in 71 seconds, with nothing
 on stderr. That run is the one the DEFLATE sweep made worth repeating, since
 it walks the decoder's error paths rather than only its successful ones.
 
@@ -172,8 +199,8 @@ happened to `tarx`.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **206 of the 519
-assertions pass against it**. Those 206 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **207 of the 525
+assertions pass against it**. Those 207 are not reading zipc:
 
 - 98 name an oracle, a forge or `zipc.c` in their own description, and are
   facts about those rather than about the binary. `unzip -t` accepting an
@@ -190,7 +217,7 @@ assertions pass against it**. Those 206 are not reading zipc:
   Each is paired with an assertion that does read zipc, and that is the one
   which goes red: the sweep's pair is the count of how many it accepted,
   which is 3 against zipc and 882 against the stand-in.
-- 6 are the harness checking itself, including the assertion count.
+- 7 are the harness checking itself, including the assertion count.
 
 The number is pinned to a literal and goes up when an assertion stops
 reading zipc, which is the thing worth being told about. It went 88 to 101
