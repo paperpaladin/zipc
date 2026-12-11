@@ -156,9 +156,9 @@ and it indexes the current member's own buffer where it is a candidate the
 fresh chain already holds. Deleting the reset leaves the digest where it
 was, with the small member first and with it last.
 
-`make test`: **527 passed, 0 failed**, and then `make overread` and `make
+`make test`: **547 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
-and UBSan and must also be green: 527 there too, in 71 seconds, with nothing
+and UBSan and must also be green: 547 there too, in 71 seconds, with nothing
 on stderr. That run is the one the DEFLATE sweep made worth repeating, since
 it walks the decoder's error paths rather than only its successful ones.
 
@@ -199,10 +199,10 @@ happened to `tarx`.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **207 of the 525
-assertions pass against it**. Those 207 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **220 of the 545
+assertions pass against it**. Those 220 are not reading zipc:
 
-- 98 name an oracle, a forge or `zipc.c` in their own description, and are
+- 100 name an oracle, a forge or `zipc.c` in their own description, and are
   facts about those rather than about the binary. `unzip -t` accepting an
   archive `zip` wrote, `zipfile` refusing the commented archive, the forge
   having built the tree it was asked for, how many distinct diagnostics the
@@ -210,14 +210,14 @@ assertions pass against it**. Those 207 are not reading zipc:
   assertions that an oracle gets something wrong. (Counted by that word
   appearing in the assertion's name, which is a mechanical rule and not a
   judgement about each one.)
-- 102 pass because doing nothing is indistinguishable from the right
+- 114 pass because doing nothing is indistinguishable from the right
   answer: `-c` exiting 0 and saying nothing, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
   destination going untouched, the DEFLATE sweep's "every run exits 0 or 1".
   Each is paired with an assertion that does read zipc, and that is the one
   which goes red: the sweep's pair is the count of how many it accepted,
   which is 3 against zipc and 882 against the stand-in.
-- 7 are the harness checking itself, including the assertion count.
+- 6 are the harness checking itself, including the assertion count.
 
 The number is pinned to a literal and goes up when an assertion stops
 reading zipc, which is the thing worth being told about. It went 88 to 101

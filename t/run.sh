@@ -505,6 +505,47 @@ eq "unknown compression method exits 1" "$?" 1
 assert "unknown compression method says so" \
 	grep -q 'unsupported compression method' "$TMP/m99.err"
 
+# The other end of the same archive, which is zipc.c's one default arm with
+# nothing aimed at its output: method_name() returns "????" for a method it
+# has no name for, and -t prints that.  tarx found a default arm covering
+# two cases with one message and exit 0, so a member its oracle extracts
+# went missing under a status saying the extraction had finished; the
+# question asked here is what each of the three default arms in zipc.c
+# answers with.  This one is a true answer and the other two are already
+# provoked (an unsupported method under -T, and the option parser's usage
+# text), and the listing is the one nothing looked at.
+#
+# Info-ZIP is the oracle and lists it too: `zipinfo` prints the method as
+# u099 and `zipinfo -v` as "unknown (99)", both at exit 0.  A directory
+# that parses is a listable archive whatever its members say they are
+# compressed with.
+"$ZIPC" -tvf "$TMP/m99.zip" >"$TMP/m99.out" 2>/dev/null
+eq "method 99: -t lists it and exits 0, since the directory is sound" "$?" 0
+eq "method 99: ... with the method column as ???? rather than a guess" \
+	"$(awk '$NF=="m.txt"{print $1}' "$TMP/m99.out")" '????'
+zipinfo "$TMP/m99.zip" >"$TMP/m99.zi" 2>&1
+eq "method 99: zipinfo lists it and exits 0 as well" "$?" 0
+assert "method 99: ... naming the method unknown (99), not a method it has" \
+	grep -q 'compression method:  *unknown (99)' \
+	<(zipinfo -v "$TMP/m99.zip")
+# And what the two that cannot read it do, so the statuses are written down
+# rather than assumed equal.  unzip -t is exit 81 and counts the member as
+# skipped; zipfile raises rather than returning a bad member from testzip().
+unzip -t "$TMP/m99.zip" >"$TMP/m99.uz" 2>&1
+eq "method 99: unzip -t exits 81, not 0 and not 1 (known divergence)" "$?" 81
+assert "method 99: ... saying it skipped the member" \
+	grep -q 'skipping: m.txt' "$TMP/m99.uz"
+refute "method 99: zipfile cannot test it at all, it raises" \
+	python3 "$ORACLE" testzip "$TMP/m99.zip"
+# -x is the half that would be data loss if the default arm were silent: the
+# member cannot be decompressed, so nothing is written and the status says
+# a member was skipped.
+mkdir -p "$TMP/m99x"
+"$ZIPC" -x -C "$TMP/m99x" -f "$TMP/m99.zip" >/dev/null 2>&1
+eq "method 99: -x exits 1 rather than 0 with the member missing" "$?" 1
+eq "method 99: ... having written nothing" \
+	"$(find "$TMP/m99x" -mindepth 1 | wc -l)" 0
+
 # --------------------------------------------------------------------- #
 # 5. DEFLATE, decoder vendored from ../inflate                          #
 # --------------------------------------------------------------------- #
@@ -2433,7 +2474,7 @@ sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 535
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 544
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -2515,10 +2556,15 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# alone, and two are the file still being a file, which is also true
 	# of a program that writes nothing.  Each pair is beside the exit
 	# status and the REFUSING line, which go red.
+	#
+	# 213 -> 220 with the method-99 listing.  Five are what unzip,
+	# zipinfo and zipfile do with that archive, one is -t exiting 0 and
+	# one is nothing having been written.  The assertion that reads the
+	# method column goes red.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 213 of these, and no more" \
-		"$selfpass" 213
+	eq "harness: the stand-in run passes 220 of these, and no more" \
+		"$selfpass" 220
 fi
 
 echo

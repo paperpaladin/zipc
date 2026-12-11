@@ -104,7 +104,7 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 527 assertions, 207 pass against a stand-in that prints nothing and
+Of the 547 assertions, 220 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 71 of the 74 distinct diagnostics zipc.c can print are provoked by the run,
@@ -963,6 +963,21 @@ are only ever invoked by `t/run.sh`.
       correct portable code and all three stay; what has gone is the claim
       that anything here tests them. Recorded in the README's
       cannot-fire list rather than given a fixture that cannot be built.
+      landed: the one default arm in zipc.c with nothing aimed at its
+      output, in section 4. method_name() returns "????" for a method it
+      has no name for and -t prints it; the other two default arms are
+      already provoked, being an unsupported method under -T and the
+      option parser's usage text. tarx asked this question first and found
+      a default arm covering two cases with one message and exit 0, so a
+      member its oracle extracts went missing under a status saying the
+      extraction had finished. Nothing of that shape here: -t lists the
+      member at exit 0, which is a true answer about a sound directory,
+      and -x exits 1 with nothing written. zipinfo is the oracle and lists
+      it too, as u099 and "unknown (99)", both at exit 0. unzip -t exits
+      81 and counts it skipped and zipfile raises rather than naming a bad
+      member, so both statuses are written down. 9 assertions. Watched red
+      with the arm returning "defl": the method column, and diag.py with
+      it, since the inventory then holds that literal twice.
       remains: three, printed by the run: the two guards that cannot fire
       and out of memory, which needs an allocator that says no. A ulimit -v
       small enough to make xmalloc fail is not the same number under the
