@@ -835,6 +835,46 @@ assert "zip64 extra: ... calling the extra field corrupt" 	grep -q 'extra field 
 refute "zip64 extra: and zipfile raises rather than naming a bad member" 	python3 "$ORACLE" testzip "$TMP/z64s.zip"
 
 # --------------------------------------------------------------------- #
+# 5f. the Zip64 extra field in a LOCAL header, written by zipfile       #
+# --------------------------------------------------------------------- #
+# The same field one record earlier, and not forged: zipfile's
+# force_zip64=True saturates both sizes in the local header and puts the
+# real ones in a 0x0001 field, over members of a few bytes.  So the
+# archive is one a third implementation chose to write, and read_extra is
+# reached through member_data rather than through read_cd.
+#
+# t/oracle.py's writer has had this mode since it was written and nothing
+# called it.  The forge roster check covers the craft_ functions and says
+# nothing about the writer's three modes, which is how a mode stays
+# uncalled while the plan names it as covered: four of oracle.py's forges
+# sat uncalled for weeks for the same reason.
+mkdir -p "$TMP/z64l/sub"
+printf 'hello\n' >"$TMP/z64l/a.txt"
+printf 'nested\n' >"$TMP/z64l/sub/b.txt"
+: >"$TMP/z64l/empty"
+python3 -I -c "open('$TMP/z64l/sq', 'w').write('squish me\n' * 3000)"
+assert "zip64 local: zipfile wrote it with force_zip64" \
+	python3 "$ORACLE" write "$TMP/z64l.zip" "$TMP/z64l" zip64
+python3 "$ORACLE" localhdr "$TMP/z64l.zip" >"$TMP/z64l.lh"
+eq "zip64 local: all four local headers saturate both sizes" \
+	"$(awk -F'\t' '$4==4294967295 && $5==4294967295' "$TMP/z64l.lh" | \
+		wc -l)" 4
+cd_agree "zip64 local" "$TMP/z64l.zip"
+assert "zip64 local: unzip -t accepts it" unzip -tqq "$TMP/z64l.zip"
+assert "zip64 local: zipc -T reads every member through the field" \
+	"$ZIPC" -Tf "$TMP/z64l.zip"
+rm -rf "$TMP/z64lx" "$TMP/z64lu"
+mkdir -p "$TMP/z64lx" "$TMP/z64lu"
+"$ZIPC" -x -C "$TMP/z64lx" -f "$TMP/z64l.zip" >/dev/null 2>&1
+eq "zip64 local: -x exits 0" "$?" 0
+assert "zip64 local: ... to the tree that went in" \
+	diff -r "$TMP/z64l" "$TMP/z64lx"
+assert "zip64 local: unzip extracts it to the same tree" \
+	unzip -qq -o -d "$TMP/z64lu" "$TMP/z64l.zip"
+assert "zip64 local: ... and the two destinations are identical" \
+	diff -r "$TMP/z64lu" "$TMP/z64lx"
+
+# --------------------------------------------------------------------- #
 # 5d. the decoder's refusals: every cut and every flip of three streams #
 # --------------------------------------------------------------------- #
 # Section 9 found twenty-one refusals in the DEFLATE decoder that nothing
@@ -2630,7 +2670,7 @@ sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 594
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 604
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -2718,6 +2758,10 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# one is nothing having been written.  The assertion that reads the
 	# method column goes red.
 	#
+	# 237 -> 243 with the local-header Zip64 field.  Five are zipfile
+	# writing the archive and unzip reading it, which is the half zipc is
+	# not in, and one is -x exiting 0.
+	#
 	# 228 -> 237 with the Zip64 extra field.  Eight are what unzip,
 	# zipinfo and zipfile make of the three forged archives, which is
 	# most of the section: the three readings are the point of it.  One
@@ -2732,8 +2776,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# against the stand-in.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 237 of these, and no more" \
-		"$selfpass" 237
+	eq "harness: the stand-in run passes 243 of these, and no more" \
+		"$selfpass" 243
 fi
 
 echo

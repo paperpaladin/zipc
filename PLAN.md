@@ -108,7 +108,7 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 597 assertions, 237 pass against a stand-in that prints nothing and
+Of the 607 assertions, 243 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 72 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
@@ -736,7 +736,42 @@ turn it into 40 halts.
       remaining: the Zip64 data descriptor's 8-byte sizes, and -Z on
       write.
 - [ ] oracle: unzip and zipinfo, both directions
-- [ ] oracle: Python zipfile, both directions, testzip
+      landed: both directions at every method and flag combination that
+      exists. Reading, over archives zip wrote at -0, -1, -9 and -X and
+      over zipfile's: unzip -t against -T member by member, unzip
+      extracting against -x by diff -r over two destinations, and zipinfo
+      -v against -tvv field for field. Writing, over the round-trip tree:
+      unzip -t accepts -c0, -c, -c -D and -c0 -D, unzip extracts each to a
+      tree diff -r calls identical, and zipinfo -v's reading of the
+      directory is diffed against ours on all four.
+      landed: funzip, which is a third Info-ZIP binary and the only reader
+      here that has to use a data descriptor rather than the central
+      directory. It refuses ours and zipfile's in the same words, which is
+      in section 6f.
+      remains: -Z, which the oracle section above names as one of the
+      combinations. There is nothing to grade until the write side can
+      produce it.
+- [x] oracle: Python zipfile, both directions, testzip
+      done: every path this item names. testzip() returns None on the
+      stored archive, the deflated one and both -D ones; read() is
+      compared against the file on disk member by member on each;
+      extractall() gives a tree diff -r calls identical to the input. In
+      the other direction zipc reads what zipfile writes in all three of
+      its modes, which is stored, deflated and the non-seekable
+      data-descriptor path, plus force_zip64=True in section 5f.
+      found: the writer's zip64 mode had never been called. It has been in
+      t/oracle.py since it was written, this item named it, and the forge
+      roster check covers the craft_ functions and says nothing about the
+      writer's three modes. Four of the forges sat uncalled for weeks for
+      the same reason and the roster check exists because of them; the
+      writer's modes are outside what it can see, and that is the shape to
+      watch rather than this instance.
+      proves: four local headers with both sizes saturated and the real
+      ones in a 0x0001 field, over members of six and seven bytes, written
+      by a third implementation rather than forged. zipc, unzip and
+      zipinfo all read the real sizes, and -x and unzip extract to
+      identical trees.
+      watched red: the read_extra call in member_data deleted, 4.
 - [x] the malicious-archive and truncation sweeps
       partly done: the truncation sweep over every byte offset of a small
       archive, 646 cuts of a 323-byte archive written by zip -0, each fed to

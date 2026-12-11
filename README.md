@@ -123,7 +123,16 @@ level and by Python's `zipfile`:
   method, sizes, ratio, CRC-32, DOS date/time and local-header offset in a
   diffable layout.
 - Python's `zipfile`: a second independent implementation, in case
-  `zipc` and Info-ZIP were wrong in the same direction.
+  `zipc` and Info-ZIP were wrong in the same direction. All three of its
+  writer's modes are read: stored, deflated and the non-seekable
+  data-descriptor path, plus `force_zip64=True`, which saturates both
+  sizes in each local header and puts the real ones in a 0x0001 extra
+  field over members of six and seven bytes. That last one had been in
+  `t/oracle.py` since it was written and nothing called it: the forge
+  roster check covers the `craft_` functions and says nothing about the
+  writer's modes.
+- `funzip`, which is a third Info-ZIP binary and the only reader here that
+  has to use a data descriptor rather than the central directory.
 
 Writing, over `t/oracle.py`'s round-trip tree -- a 5 MB file, a 1.6 MB file
 that compresses to almost nothing, 300 KB of urandom that does not compress
@@ -174,9 +183,9 @@ and it indexes the current member's own buffer where it is a candidate the
 fresh chain already holds. Deleting the reset leaves the digest where it
 was, with the small member first and with it last.
 
-`make test`: **597 passed, 0 failed**, and then `make overread` and `make
+`make test`: **607 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
-and UBSan and must also be green: 597 there too, in 71 seconds, with nothing
+and UBSan and must also be green: 607 there too, in 71 seconds, with nothing
 on stderr. That run is the one the DEFLATE sweep made worth repeating, since
 it walks the decoder's error paths rather than only its successful ones.
 
@@ -217,8 +226,8 @@ happened to `tarx`.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **237 of the 595
-assertions pass against it**. Those 237 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **243 of the 605
+assertions pass against it**. Those 243 are not reading zipc:
 
 - 100 name an oracle, a forge or `zipc.c` in their own description, and are
   facts about those rather than about the binary. `unzip -t` accepting an
