@@ -108,7 +108,7 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 581 assertions, 228 pass against a stand-in that prints nothing and
+Of the 597 assertions, 237 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 72 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
@@ -650,9 +650,34 @@ are only ever invoked by `t/run.sh`.
       forgery is involved. A reader that ignores the locator lists 65535
       members and exits 0, which is what the count assertion is for; watched
       red that way.
-      remaining: the 0x0001 extra field in a central directory entry, which
-      no archiver writes without 4 GB of data, so it needs a forge; the
-      Zip64 data descriptor's 8-byte sizes; and -Z on write.
+      landed: the 0x0001 extra field in a central directory entry, section
+      5e, which is the other half of read_extra. Three forges, because the
+      field's length is not fixed and it carries only the fields that were
+      saturated: all three saturated with a 24-byte field, a saturated size
+      with no field at all, and two saturated sizes with room for one.
+      The local header's copy of the same field was already reached, by
+      zipfile's force_zip64 path.
+      proves: with all three saturated, zipc, unzip -t, zipinfo -v and
+      zipfile all read the real 3-byte size and the real offset out of the
+      field, and the directory is diffed three ways. zipinfo -v naming the
+      central-directory field is Info-ZIP saying it parsed it rather than
+      ignored it.
+      found: unzip -t accepts an entry whose size field says 4,294,967,295
+      with no Zip64 field behind it, over a three-byte member. zipc refuses
+      it on the per-member cap, which is the cap working off a declared
+      size rather than a decompressed one, and zipfile names a.txt bad.
+      Asserted as a divergence.
+      found: read_extra's rule is "is there room", not "was the field
+      saturated", because both archivers write usize and csize into the
+      local header even when only one was saturated. The consequence is
+      visible in the third forge: usize is corrected and csize is left
+      saying 0xFFFFFFFF, which the local header then disagrees with, so
+      the refusal arrives as a header disagreement rather than as anything
+      about Zip64. unzip calls the field corrupt and zipfile raises; all
+      three refuse, by three different routes, and that is asserted.
+      watched red: the usize arm of read_extra deleted, 5.
+      remaining: the Zip64 data descriptor's 8-byte sizes, and -Z on
+      write.
 - [ ] oracle: unzip and zipinfo, both directions
 - [ ] oracle: Python zipfile, both directions, testzip
 - [x] the malicious-archive and truncation sweeps

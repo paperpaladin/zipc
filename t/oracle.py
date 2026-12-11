@@ -1084,6 +1084,86 @@ def craft_encrypted(path):
     open(path, 'wb').write(bytes(data))
 
 
+def _cd_entries(path):
+    """The central directory, split into (fixed 46 bytes, name, extra,
+    comment) per entry, plus everything before it and the EOCD record."""
+    blob = open(path, 'rb').read()
+    with zipfile.ZipFile(path) as z:
+        start, n = z.start_dir, len(z.infolist())
+    p, ents = start, []
+    for _ in range(n):
+        nl, el, cl = struct.unpack_from('<HHH', blob, p + 28)
+        ents.append([bytearray(blob[p:p + 46]), blob[p + 46:p + 46 + nl],
+                     blob[p + 46 + nl:p + 46 + nl + el],
+                     blob[p + 46 + nl + el:p + 46 + nl + el + cl]])
+        p += 46 + nl + el + cl
+    return blob[:start], ents, blob[p:], start
+
+
+def _rewrite_cd(path, before, ents, eocd, cdoff):
+    cd = b''.join(bytes(f) + n + x + c for f, n, x, c in ents)
+    e = bytearray(eocd)
+    struct.pack_into('<II', e, 12, len(cd), cdoff)
+    open(path, 'wb').write(before + cd + bytes(e))
+
+
+def craft_zip64_extra(path, fields='uco'):
+    """A central directory entry whose 32-bit size and offset fields are
+    saturated, with a 0x0001 Zip64 extra field holding the real 64-bit
+    values.  No archiver writes one without 4 GB of data behind it, so the
+    only way to reach the central directory's half of read_extra is to
+    forge it.  `fields` picks which of uncompressed size, compressed size
+    and local header offset are saturated, since the extra field holds only
+    the ones that are and a short field is the normal case rather than an
+    error.
+    """
+    _raw(path, [('a.txt', b'hi\n', 0), ('b.txt', b'there\n', 0)])
+    before, ents, eocd, cdoff = _cd_entries(path)
+    fixed = ents[0][0]
+    csize, usize = struct.unpack_from('<II', fixed, 20)
+    off, = struct.unpack_from('<I', fixed, 42)
+    vals = b''
+    if 'u' in fields:
+        vals += struct.pack('<Q', usize)
+        struct.pack_into('<I', fixed, 24, 0xFFFFFFFF)
+    if 'c' in fields:
+        vals += struct.pack('<Q', csize)
+        struct.pack_into('<I', fixed, 20, 0xFFFFFFFF)
+    if 'o' in fields:
+        vals += struct.pack('<Q', off)
+        struct.pack_into('<I', fixed, 42, 0xFFFFFFFF)
+    ents[0][2] = struct.pack('<HH', 0x0001, len(vals)) + vals
+    struct.pack_into('<H', fixed, 30, len(ents[0][2]))
+    _rewrite_cd(path, before, ents, eocd, cdoff)
+
+
+def craft_zip64_missing(path):
+    """The same saturation with no extra field at all, which is an entry
+    saying a 3-byte member is 4,294,967,295 bytes long and offering nothing
+    to correct it with."""
+    _raw(path, [('a.txt', b'hi\n', 0), ('b.txt', b'there\n', 0)])
+    before, ents, eocd, cdoff = _cd_entries(path)
+    struct.pack_into('<II', ents[0][0], 20, 0xFFFFFFFF, 0xFFFFFFFF)
+    ents[0][2] = b''
+    struct.pack_into('<H', ents[0][0], 30, 0)
+    _rewrite_cd(path, before, ents, eocd, cdoff)
+
+
+def craft_zip64_short(path):
+    """A 0x0001 field claiming to be there with room for one of the two
+    saturated sizes.  read_extra's rule is "is there room", not "was the
+    field saturated", so the uncompressed size is corrected and the
+    compressed size is left saying 0xFFFFFFFF."""
+    _raw(path, [('a.txt', b'hi\n', 0), ('b.txt', b'there\n', 0)])
+    before, ents, eocd, cdoff = _cd_entries(path)
+    fixed = ents[0][0]
+    csize, usize = struct.unpack_from('<II', fixed, 20)
+    struct.pack_into('<II', fixed, 20, 0xFFFFFFFF, 0xFFFFFFFF)
+    ents[0][2] = struct.pack('<HH', 0x0001, 8) + struct.pack('<Q', usize)
+    struct.pack_into('<H', fixed, 30, len(ents[0][2]))
+    _rewrite_cd(path, before, ents, eocd, cdoff)
+
+
 def craft_method99(path):
     _raw(path, [('m.txt', b'hello\n', 0)])
     data = bytearray(open(path, 'rb').read())

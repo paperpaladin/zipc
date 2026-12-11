@@ -57,8 +57,16 @@ implemented.
   checked against an archive zipfile wrote through a non-seekable stream,
   and the Zip64 EOCD record and locator against one of 65536 empty members,
   which is one more than the 32-bit record can count. The Zip64 extra field
-  on a single member is not checked: no archiver writes one without 4 GB of
-  data behind it. Writing anything that would need Zip64 --
+  in a central directory entry is forged for the same reason: no archiver
+  writes one without 4 GB of data behind it. Three shapes, since the
+  field's length is not fixed. With all three fields saturated, zipc,
+  `unzip` and `zipfile` all read the real values out of it. With a size
+  saturated and no field to correct it, the entry says a three-byte member
+  is 4,294,967,295 bytes and zipc refuses it on the per-member cap, read
+  off the directory before anything is decompressed; `unzip -t` accepts
+  that archive and `zipfile` names the member bad. With room in the field
+  for one of two saturated sizes, all three refuse: `unzip` calls the extra
+  field corrupt and `zipfile` raises rather than naming a bad member. Writing anything that would need Zip64 --
   a member or an archive over 4 GB, or more than 65534 members -- exits 3
   before a byte is written, rather than truncating a size field and
   producing an archive that decodes to the wrong length.
@@ -166,9 +174,9 @@ and it indexes the current member's own buffer where it is a candidate the
 fresh chain already holds. Deleting the reset leaves the digest where it
 was, with the small member first and with it last.
 
-`make test`: **581 passed, 0 failed**, and then `make overread` and `make
+`make test`: **597 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
-and UBSan and must also be green: 581 there too, in 71 seconds, with nothing
+and UBSan and must also be green: 597 there too, in 71 seconds, with nothing
 on stderr. That run is the one the DEFLATE sweep made worth repeating, since
 it walks the decoder's error paths rather than only its successful ones.
 
@@ -209,8 +217,8 @@ happened to `tarx`.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **228 of the 579
-assertions pass against it**. Those 228 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **237 of the 595
+assertions pass against it**. Those 237 are not reading zipc:
 
 - 100 name an oracle, a forge or `zipc.c` in their own description, and are
   facts about those rather than about the binary. `unzip -t` accepting an
@@ -239,7 +247,7 @@ archive there both sides were 0 and the comparison beside it was a `diff
 of its 194 "agreements with SQLite" without ever invoking the program under
 test; they were preconditions on the oracle, and nothing said so.
 
-All 47 forges `t/oracle.py` offers are invoked by the suite, and that is
+All 50 forges `t/oracle.py` offers are invoked by the suite, and that is
 checked rather than counted by hand: each is called through a wrapper that
 records the tag, and the set is diffed at the end against the set the forge
 module lists. Four of them had sat uncalled for weeks -- `crc-bad`,

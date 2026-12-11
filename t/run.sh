@@ -771,9 +771,7 @@ assert "caps: ... and the 54:1 member too (known divergence)" \
 # members, finds nothing wrong, and exits 0: the member it dropped is the
 # assertion, not an error message.
 #
-# This is the whole-archive half of Zip64.  The per-member half, a 0x0001
-# extra field in a central directory entry, is not reached by any archive an
-# archiver will write without 4 GB of data, and is not covered here.
+# This is the whole-archive half of Zip64; the per-member half is in 5e.
 craft zip64-eocd "$TMP/z64.zip" >/dev/null
 z64rec=$(printf 'PK\006\006'); z64loc=$(printf 'PK\006\007')
 assert "zip64: the archive carries a Zip64 EOCD record" \
@@ -787,6 +785,54 @@ unzip -Z1 "$TMP/z64.zip" | LC_ALL=C sort >"$TMP/z64.uz"
 dfne "zip64: every name matches zipfile's" "$TMP/z64.py" "$TMP/z64.zc"
 dfne "zip64: every name matches unzip's" "$TMP/z64.uz" "$TMP/z64.zc"
 assert "zip64: unzip -t accepts it" unzip -tqq "$TMP/z64.zip"
+
+# --------------------------------------------------------------------- #
+# 5e. the Zip64 extra field in a central directory entry                #
+# --------------------------------------------------------------------- #
+# The per-member half of Zip64, and the other half of read_extra.  The
+# local header's copy of it is reached by zipfile's force_zip64 path, which
+# saturates the two sizes there and puts the real ones in a 0x0001 field;
+# the central directory's copy is reached by no archive either archiver
+# will write without 4 GB of data behind it, so it is forged.
+#
+# Three shapes, because the field's length is not fixed: it carries only the
+# fields that were saturated, in the order uncompressed size, compressed
+# size, local header offset.
+craft zip64-extra "$TMP/z64x.zip" >/dev/null
+"$ZIPC" -tvvf "$TMP/z64x.zip" >"$TMP/z64x.out" 2>"$TMP/z64x.err"
+eq "zip64 extra: all three fields saturated, -t exits 0" "$?" 0
+eq "zip64 extra: ... and the real size and offset come out of the field" 	"$(awk -F'	' '$1=="a.txt"{print $4" "$5" "$6}' "$TMP/z64x.out")" "3 3 0"
+cd_agree "zip64 extra" "$TMP/z64x.zip"
+assert "zip64 extra: unzip -t accepts it" unzip -tqq "$TMP/z64x.zip"
+assert "zip64 extra: ... and -T reads the member through it" 	"$ZIPC" -Tf "$TMP/z64x.zip"
+assert "zip64 extra: zipinfo -v reports the central-directory field" 	grep -q 'central-directory extra field contains' 	<(zipinfo -v "$TMP/z64x.zip")
+
+# A saturated size with no extra field to correct it.  The entry then says a
+# three-byte member is 4,294,967,295 bytes long, which is what the
+# per-member cap is for: it is read off the directory before anything is
+# decompressed.  unzip -t accepts the archive, which is the divergence;
+# zipfile names a.txt as the bad member.
+craft zip64-missing "$TMP/z64m.zip" >/dev/null
+"$ZIPC" -Tf "$TMP/z64m.zip" >/dev/null 2>"$TMP/z64m.err"
+eq "zip64 extra: a saturated size with no field exits 1" "$?" 1
+assert "zip64 extra: ... refused on the per-member cap, by the declared size" 	grep -q 'declares 4294967295 bytes, over the 1073741824-byte per-member cap' 	"$TMP/z64m.err"
+assert "zip64 extra: unzip -t accepts that one (known divergence)" 	unzip -tqq "$TMP/z64m.zip"
+eq "zip64 extra: zipfile names a.txt as the bad member instead" 	"$(python3 "$ORACLE" testzip "$TMP/z64m.zip")" "BAD a.txt"
+
+# Two saturated sizes and room in the field for one of them.  read_extra's
+# rule is "is there room", not "was this field saturated", because Info-ZIP
+# and zipfile both write usize and csize into the local header even when
+# only one was saturated.  So the uncompressed size is corrected and the
+# compressed size is left saying 0xFFFFFFFF, which the local header then
+# disagrees with.  All three readers refuse: unzip calls the extra field
+# corrupt, zipfile raises rather than returning a bad member.
+craft zip64-short "$TMP/z64s.zip" >/dev/null
+"$ZIPC" -Tf "$TMP/z64s.zip" >/dev/null 2>"$TMP/z64s.err"
+eq "zip64 extra: a field with room for one of two sizes exits 1" "$?" 1
+assert "zip64 extra: ... reported as the local header disagreeing" 	grep -q 'csize 4294967295' "$TMP/z64s.err"
+refute "zip64 extra: unzip -t refuses it too" unzip -tqq "$TMP/z64s.zip"
+assert "zip64 extra: ... calling the extra field corrupt" 	grep -q 'extra field (type: 0x0001) corrupt' 	<(unzip -t "$TMP/z64s.zip" 2>&1)
+refute "zip64 extra: and zipfile raises rather than naming a bad member" 	python3 "$ORACLE" testzip "$TMP/z64s.zip"
 
 # --------------------------------------------------------------------- #
 # 5d. the decoder's refusals: every cut and every flip of three streams #
@@ -2584,7 +2630,7 @@ sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 578
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 594
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -2672,6 +2718,11 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# one is nothing having been written.  The assertion that reads the
 	# method column goes red.
 	#
+	# 228 -> 237 with the Zip64 extra field.  Eight are what unzip,
+	# zipinfo and zipfile make of the three forged archives, which is
+	# most of the section: the three readings are the point of it.  One
+	# is -t exiting 0.
+	#
 	# 220 -> 228 with -D on write.  Four are an exit status and a silent
 	# stderr from the two -c runs, two are "no flagged member's local
 	# header holds anything but zeros" counted the safe way round over a
@@ -2681,8 +2732,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# against the stand-in.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 228 of these, and no more" \
-		"$selfpass" 228
+	eq "harness: the stand-in run passes 237 of these, and no more" \
+		"$selfpass" 237
 fi
 
 echo
