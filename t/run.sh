@@ -1966,6 +1966,45 @@ refute "resolver: ... having replaced the link rather than followed it" \
 eq "resolver: ... so the file outside is unchanged under unzip too" \
 	"$(cat "$TMP/esc/outside/canary")" "do not touch"
 
+# The other half of one message.  descend() refuses on ELOOP or ENOTDIR and
+# says "a symlink or a file is already in the destination where a directory
+# has to be"; every case above is the symlink, so the file half of that
+# sentence had never run.  httpd found the same shape in a containment
+# check whose second half no request could reach: a sibling directory
+# `rootx` beside a root `root` passes the prefix test, and with the boundary
+# test deleted a file outside the document root was served while the suite
+# reported 346 passed and 0 failed.
+#
+# Info-ZIP is the oracle here and refuses too, at exit 2 with "exists but is
+# not directory", which is the one place in this section where it is as
+# careful as zipc.  Neither overwrites the file.
+for case in top:s deep:s/sub; do
+	tag=${case%%:*}; comp=${case#*:}
+	rm -rf "$TMP/esc/f$tag" "$TMP/esc/fu$tag"
+	mkdir -p "$TMP/esc/f$tag/$(dirname "$comp")" \
+		 "$TMP/esc/fu$tag/$(dirname "$comp")"
+	printf 'not a directory\n' >"$TMP/esc/f$tag/$comp"
+	printf 'not a directory\n' >"$TMP/esc/fu$tag/$comp"
+	"$ZIPC" -x -C "$TMP/esc/f$tag" -f "$TMP/cd0.zip" \
+		>/dev/null 2>"$TMP/esc/f$tag.err"
+	eq "resolver: a plain file at $comp in the destination is refused, exit 1" \
+		"$?" 1
+	assert "resolver: f$tag ... with the same REFUSING line as the symlink" \
+		grep -qF "is already in the destination where a directory has to be" \
+		"$TMP/esc/f$tag.err"
+	eq "resolver: f$tag ... and the file is still the file, not a directory" \
+		"$(cat "$TMP/esc/f$tag/$comp")" "not a directory"
+	unzip -qq -o -d "$TMP/esc/fu$tag" "$TMP/cd0.zip" >/dev/null 2>&1
+	eq "resolver: f$tag ... unzip refuses it too, exit 2" "$?" 2
+	eq "resolver: f$tag ... leaving the file alone as well" \
+		"$(cat "$TMP/esc/fu$tag/$comp")" "not a directory"
+done
+# The deep one is the half that says the refusal is per member and not per
+# archive: s/a.txt is under a real directory and is written, and only the
+# two members under s/sub are refused.
+eq "resolver: the member not under the file was still extracted" \
+	"$(cat "$TMP/esc/fdeep/s/a.txt")" hi
+
 # The accept direction, which the refusals above cannot provide: a
 # destination that already holds the real directories is extracted into
 # normally.  Without this the rule could be "refuse any component that
@@ -2394,7 +2433,7 @@ sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 524
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 535
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -2470,10 +2509,16 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# 206 -> 207 with the determinism section, and the one is the
 	# assertion count, which the stand-in run makes as well.  None of the
 	# six determinism assertions passes against it.
+	#
+	# 207 -> 213 with the plain file at a path component.  Two are unzip
+	# refusing the same destination, two are unzip leaving the file
+	# alone, and two are the file still being a file, which is also true
+	# of a program that writes nothing.  Each pair is beside the exit
+	# status and the REFUSING line, which go red.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 207 of these, and no more" \
-		"$selfpass" 207
+	eq "harness: the stand-in run passes 213 of these, and no more" \
+		"$selfpass" 213
 fi
 
 echo

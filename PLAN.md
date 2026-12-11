@@ -937,6 +937,19 @@ are only ever invoked by `t/run.sh`.
       the refusal is a judgement rather than a necessity, and what is
       claimed for it is only that it happens before a byte is written.
       Watched red: 4 assertions.
+      landed: the other half of one message, in section 8a. descend()
+      refuses on ELOOP or ENOTDIR and says "a symlink or a file is already
+      in the destination where a directory has to be"; every case aimed at
+      it was a symlink, so the file half of that sentence had never run. A
+      plain file at s and at s/sub, two depths, 11 assertions. unzip
+      refuses both at exit 2 with "exists but is not directory", so
+      Info-ZIP is the oracle rather than a divergence, and neither
+      extractor overwrites the file. The deep case also says the refusal is
+      per member: s/a.txt is under a real directory and is written.
+      This is httpd's finding asked of this resolver: its containment
+      check had a second half no request could reach, and with the boundary
+      test deleted a file outside the document root was served while the
+      suite reported 346 passed and 0 failed.
       remains: three, printed by the run: the two guards that cannot fire
       and out of memory, which needs an allocator that says no. A ulimit -v
       small enough to make xmalloc fail is not the same number under the
