@@ -1130,11 +1130,30 @@ turn it into 40 halts.
       member, so both statuses are written down. 9 assertions. Watched red
       with the arm returning "defl": the method column, and diag.py with
       it, since the inventory then holds that literal twice.
-      remains: three, printed by the run: the two guards that cannot fire
-      and out of memory, which needs an allocator that says no. A ulimit -v
-      small enough to make xmalloc fail is not the same number under the
-      -O2 build and the sanitiser build, which reserves its shadow map up
-      front, so the suite cannot run one figure both ways. two are the method and data-descriptor
-      disagreements, two cannot fire, one is -Z and one needs an allocator
-      that says no.
-- [ ] README
+      remains: three, printed by the run. Two are the guards that cannot
+      fire at any input, described above. The third is out of memory, which
+      needs an allocator that says no: a ulimit -v small enough to make
+      xmalloc fail is not the same number under the -O2 build and under the
+      sanitiser build, which reserves its shadow map up front, so the suite
+      cannot run one figure both ways. This line used to carry a second
+      sentence listing six, left behind from when the figure was 69 of 75.
+- [x] README
+      why: a README that lists only successes is not finished, and this one
+      is the deliverable as much as the binary is.
+      done: every figure in it comes from a run rather than from arithmetic,
+      and the three that moved most often are checked against each other:
+      the assertion count, the stand-in count and the diagnostic inventory
+      are each asserted inside the suite against a literal, so the README
+      quoting them is quoting something that cannot drift silently.
+      done: "What does not work" is the first section after the usage
+      block, and it is the longest one. What is in it as of this commit:
+      dynamic Huffman codes, -Z, one DEFLATE block per member rather than
+      32 KB ones, no overwrite on extract, no mtime restored, no appending
+      or member selection, and the twelve bytes inside a data descriptor
+      that no reader here grades.
+      found: three claims in it had gone stale under this session's work
+      and none of them would have failed a test. The buffer count was five
+      where the deflater added a sixth; "13 mutations were planted in the
+      write side" described a write side that only stored; and "method 0
+      only" was still in the list of what it writes. Fixed here, and the
+      figures are now the ones the run prints.

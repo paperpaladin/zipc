@@ -1173,8 +1173,9 @@ static int destfd = -1;
  * Both of those arrive as ENOTDIR on Linux, and only ENOTDIR: O_DIRECTORY is
  * checked before O_NOFOLLOW, so a symlink does not come back as ELOOP here
  * even though POSIX specifies ELOOP for O_NOFOLLOW on a symlink and FreeBSD
- * and macOS return it.  Measured: with the ELOOP arm deleted the suite is
- * still 538 passed, 0 failed, and with ENOTDIR deleted 8 assertions go red.
+ * and macOS return it.  Measured: with the ELOOP arm deleted the suite was
+ * still green, 538 passed of 538 at that commit, and with ENOTDIR deleted 8
+ * assertions go red.
  * The arm stays for the kernels that follow the standard; what is not true
  * is that anything here tests it. */
 static int descend(int dfd, const char *comp, const char *name)
@@ -1283,7 +1284,8 @@ static void extract_one(const Ent *t, const Buf *o)
 		 * the refusal does not depend on O_EXCL alone.  Measured, it
 		 * does: POSIX has O_CREAT|O_EXCL fail with EEXIST when the
 		 * name is a symlink, so the ELOOP arm below cannot be reached
-		 * and dropping O_NOFOLLOW leaves the suite green at 538.
+		 * and dropping O_NOFOLLOW left the suite green, 538 of 538 at
+		 * that commit.
 		 * Dropping EEXIST instead fails 3.  Two flags where one would
 		 * do is worth keeping; a comment claiming a measurement
 		 * nobody made is not. */

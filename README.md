@@ -266,8 +266,8 @@ The comparison is made at run time and not by grepping this file, because a
 list read out of the harness agrees with the harness whether or not the call
 ran. Watched red by adding a forge and calling it from nowhere.
 
-13 mutations were planted in the write side and all 13 turned the suite
-red: a zeroed CRC, a directory member without its trailing slash, an EOCD
+13 mutations were planted in the write side when it stored and did not
+deflate, and all 13 turned the suite red: a zeroed CRC, a directory member without its trailing slash, an EOCD
 count one short, bit 11 never set and always set, a local-header offset
 off by one, the pre-1980 clamp removed, a short name length, the sort
 removed, empty members dropped, a central-directory size that disagrees
@@ -275,6 +275,15 @@ with the local header, the unsafe-name check removed, and the symlink
 refusal removed. The sort was the one that needed a new assertion written
 for it: readdir order is stable within a run, so the "same tree twice gives
 identical bytes" check could not see it.
+
+The deflater and `-D` have not had a sweep of that kind. What they have is
+one plant each, watched going red and written down beside the work: the
+Huffman code written LSB-first instead of MSB-first (10 red, every one of
+them an oracle reading the archive), the per-member fallback forced on for
+every member (3 red), the chain depth changed from 128 to 8, which only the
+pinned digest and the size beside it can see, the descriptor left out while
+bit 3 stays set (13 red, `unzip -t` among them) and bit 3 left out of the
+central directory so only the local header carries it (5 red).
 
 UBSan found `qsort(NULL, 0, ...)` on the empty directory, which the -O2
 build sorts without complaint. ASan is still able to see a read past the
@@ -285,7 +294,7 @@ below). Moving it 3 bytes survives, and is equivalent: the record is 22
 bytes long, so a scan starting that far in still reads only inside the
 file.
 
-That realloc did not travel, and the file has five of these buffers. `-T`
+That realloc did not travel, and the file has six of these buffers. `-T`
 decompresses every member into one and `-c` reads each file being archived
 into another, both grown by `bneed()`, which rounds the capacity up to the
 next power of two from 64 KiB. So a 4000-byte member sat in 64 KiB of
@@ -309,13 +318,14 @@ either length today, so this was a blind spot rather than a live bug; `-x`
 is the code that will read out of the decompression buffer, and it can now
 be written under a sanitizer that can see the end of it.
 
-The other two buffers, the archive being assembled and its central
+The other three buffers, the deflate stream a member is compressed into,
+the archive being assembled and its central
 directory, are trimmed on the same reasoning and have no planted read
 against them. They hold bytes zipc produced rather than bytes somebody else
-chose, which makes them the least interesting of the four, and this says so
-rather than implying all four were measured.
+chose, which makes them the least interesting of the five, and this says so
+rather than implying all five were measured.
 
-There is a fifth, and it is the one no `realloc` reaches. `Huf.sym` is 288
+There is a sixth, and it is the one no `realloc` reaches. `Huf.sym` is 288
 entries because that is the largest a literal/length table gets, while a
 distance table has 32 symbols in it and the code length table 19, so for
 those two the array is eight to fifteen times bigger than its contents. A
@@ -402,7 +412,11 @@ vendored, not linked.
 ## What it writes
 
 - local file headers, member data, the central directory and the EOCD
-- method 0 (STORE) only, with the CRC-32 and both sizes in every header
+- method 0 (STORE) and method 8 (DEFLATE), the second as one fixed-Huffman
+  block per member with greedy matches out of a hash chain, falling back to
+  stored for any member the deflater did not make smaller
+- the CRC-32 and both sizes in every header, or, under `-D`, three zeros in
+  the local header and the real values in a descriptor after the data
 - the mtime as a DOS date and time, clamped at both ends: a pre-1980 mtime
   is written as 1980-01-01 rather than wrapped into the 2060s
 - general-purpose bit 11 on a member name that is valid UTF-8 and not
@@ -807,7 +821,8 @@ three were found by asking httpd's question of this resolver: its
 containment check had a second half no request could reach, and with the
 boundary test deleted a file outside the document root was served while its
 suite reported 346 passed and 0 failed. Here the halves are errno arms, and
-the suite stays green at 538 passed with each of them deleted:
+the suite stays green with each of them deleted, measured at 538
+passed, 0 failed, which was the whole suite at that commit:
 
 - `descend` refuses on `ELOOP || ENOTDIR`. Linux checks `O_DIRECTORY`
   before `O_NOFOLLOW`, so `openat` on a symlink standing at a path
