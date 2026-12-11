@@ -185,7 +185,7 @@ was, with the small member first and with it last.
 
 `make test`: **613 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
-and UBSan and must also be green: 613 there too, in 71 seconds, with nothing
+and UBSan and must also be green: 613 there too, in 85 seconds, with nothing
 on stderr. That run is the one the DEFLATE sweep made worth repeating, since
 it walks the decoder's error paths rather than only its successful ones.
 
