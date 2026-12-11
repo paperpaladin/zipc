@@ -331,6 +331,36 @@ zipc reads past a Huffman table today either, so this is a blind spot and
 not a live bug, and with the sizing reverted the target says the read is
 invisible both ways, which is how it was watched going red.
 
+### One bound the suite cannot see without the sanitiser
+
+Every constant bound in `zipc.c` was deleted, one at a time, and the whole
+suite run against each: eight of them, measured rather than read. `vtparse`
+had found a guard that could not be observed at all, a 16-bit mask with a
+16-parameter maximum, so the bit it declined to set was `1u << 16`, which
+is zero.
+
+Seven of the eight turn the `-O2` suite red. The eighth,
+`if (left < 0) return -1` in the middle of `hbuild`'s Kraft loop, leaves it
+at **597 passed, 0 failed**, and the reason is worth more than the result.
+`hbuild` ends in `return left` and every caller tests `< 0`, so the early
+exit is redundant for *detecting* an over-subscribed Huffman tree. What it
+actually prevents is the next iteration evaluating `left <<= 1` on a
+negative int, which is undefined behaviour; at `-O2` that shift keeps
+doubling the negative value, so the refusal still arrives by accident.
+Under `make test-asan` it halts, found by flipping the fourth byte of a
+dynamic-Huffman stream:
+
+    zipc.c:331: runtime error: left shift of negative value -2
+       #0 hbuild zipc.c:331
+
+`make test-asan` with that line deleted is 578 passed and 3 failed: 11 of
+the 882 archives in the DEFLATE sweep halt at 86, and all three
+"over-subscribed ... tree" messages leave the diagnostic count. So the
+sanitiser build has a specific thing it is the only witness to, rather than
+a general reason to exist. `dist-before-start`, a read before the start of
+the output buffer, is the near miss: at `-O2` the only assertions that move
+are two message counts, and the sanitiser turns it into 40 halts.
+
 ## Where the oracles are wrong
 
 An archive comment holding the four bytes `PK\x05\x06` is the one place the

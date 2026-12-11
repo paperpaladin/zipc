@@ -208,6 +208,63 @@ are only ever invoked by `t/run.sh`.
    blind spot is the array being bigger than its contents, not where the
    array lives.
 
+### Every constant bound in the file, deleted one at a time
+
+vtparse found a guard that could not be observed at all: a 16-bit mask with
+a 16-parameter maximum, so the bit it declined to set was `1u << 16`, which
+is zero. Deleting it left everything green and both sanitisers silent,
+because it had been written against the wrong quantity. The question asked
+here is whether any bound in zipc.c has that shape, and it was asked by
+deleting each of the eight, one at a time, and running the whole suite
+rather than by reading them.
+
+Seven go red in the `-O2` build. `huf-oversubscribed` does not: with
+`if (left < 0) return -1` deleted from the middle of `hbuild`'s Kraft loop,
+`make test` is 597 passed, 0 failed.
+
+The reason is not that the guard does nothing. `hbuild` ends in
+`return left`, and every caller tests `< 0`, so the early exit is redundant
+for *detecting* an over-subscribed tree. What it is really doing is
+stopping the next iteration from evaluating `left <<= 1` on a negative int,
+which is undefined behaviour. At `-O2` that shift happens to keep doubling
+the negative value, so the final `return left` is still negative and the
+refusal still arrives. Under the sanitiser build it halts:
+
+    zipc.c:331: runtime error: left shift of negative value -2
+       #0 hbuild zipc.c:331
+       #1 inflate_raw zipc.c:456
+       #2 member_bytes zipc.c:1125
+
+found by flipping one byte of a dynamic-Huffman stream, at the fourth byte,
+where the code-length counts stop being a Kraft-complete tree. `make
+test-asan` with the guard deleted is 578 passed and 3 failed: 11 of
+section 5d's 882 archives halt at 86, and all three "over-subscribed ...
+tree" messages leave the diagnostic count.
+
+So the bound is load-bearing and no assertion in the `-O2` suite can see
+it, which is a reason for `make test-asan` to exist that is specific rather
+than general. It is also the one place where this file's vendored copy of
+../inflate's decoder has something to say about ../inflate, and nothing
+here has been changed to say it.
+
+The other seven, for the record, with what each costs when deleted:
+
+    repeat-overrun       -O2: 4 red   asan: 8 of the 882 halt
+    length-code-286      -O2: 4 red
+    distance-code-30     -O2: 4 red
+    no-end-of-block      -O2: 4 red
+    entry-count-space    -O2: 4 red, one of them naming the record
+    name-len-65535       -O2: 2 red, both of them the diagnostic count
+    dist-before-start    -O2: 4 red   asan: 40 of the 882 halt
+
+Two of those are worth reading twice. `name-len-65535` is the guard already
+recorded below as unreachable at any input, so the only thing that notices
+its absence is the count of diagnostics the source can print, which is a
+fact about the source rather than about a run. And `dist-before-start` is
+a read before the start of the output buffer: at `-O2` the only assertions
+that move are the two message counts, and it takes the sanitiser build to
+turn it into 40 halts.
+
 ## Non-goals
 
 * Encryption. Neither the traditional PKWARE cipher nor AES; an encrypted
