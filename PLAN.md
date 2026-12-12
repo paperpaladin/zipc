@@ -111,9 +111,11 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now. Section 8f reads the archives the
 installed packages ship, which is seven holding 1,781 members here and
-nothing this suite wrote; all three readers agree about every one.
+nothing this suite wrote; all three readers agree about every one. Section
+6g holds two members the matcher can find nothing in, which exist because
+a bound sweep left survivors a different program could reach.
 
-Of the 624 assertions, 250 pass against a stand-in that prints nothing and
+Of the 635 assertions, 253 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 72 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
@@ -715,6 +717,41 @@ turn it into 40 halts.
       too large, the extra bits after 16, 17 and 18 left out, and the
       code-length codes written LSB-first instead of MSB-first: each is 8
       or more, every one of them an oracle refusing bytes we invented.
+      found: the bound sweep, re-run over the eleven constant bounds the
+      deflater brought. Four go red at -O2 on their own: the 32768-byte
+      window, the caps of 6 and 138 on code-length symbols 16 and 18, and
+      the depth-limit retry. Seven survived, and the useful question for a
+      survivor is cc's: not whether this program reaches the bound but
+      whether a different one could. Two could and now have a fixture in
+      section 6g, a de Bruijn sequence of order 3 over sixteen symbols,
+      where every three-byte window appears once so the matcher finds
+      nothing. It reaches the floor of 1 under HDIST, which exists because
+      the field counts codes minus one and cannot say zero; without the
+      floor the field says 0, carried in 5 bits as 31, and all three
+      readers refuse: 5 red with the fixture, 0 without it. The same sequence with three bytes of its own middle
+      appended has exactly one distance code and so reaches the pair of
+      codes forced for a one-symbol alphabet; without that line the tree
+      has one code of length 1 and is incomplete, which unzip 6.00, zlib
+      through zipfile and zipc's own decoder all pad and accept, so the
+      bytes differ and no reader here minds. t/oracle.py dynhdr counts the
+      nonzero distance code lengths, 2 with the line and 1 without, and
+      deleting the line is 1 red, that one.
+      found: two of the survivors are over-reads invisible at -O2 and
+      caught by the sanitiser, both in the match pass: the bound on
+      inserting the positions inside a match, and the three-byte minimum
+      before the hash. 635 passed 0 failed at -O2 each; 578 and 584 under
+      make test-asan with a heap-buffer-overflow in dhash. The de Bruijn
+      fixtures are what make the second reachable, since it needs a member
+      whose last byte is a literal and a member ending inside a match
+      never hashes its final position.
+      found: three survivors are redundant rather than untested. The
+      requirement that a chain link decrease is covered by the window
+      check plus DCHAIN. The floor of 257 under HLIT is provably
+      redundant, because the trim stops at the end-of-block symbol every
+      block uses. The floor of 4 under HCLEN is neither reached nor proven
+      unreachable: it needs code-length symbols 16, 17, 18 and 0 all
+      unused, so a member using every literal/length and distance code
+      with no run of three equal lengths, and no fixture was found.
       remains: a less greedy match finder, and more than one block per
       member. Both are size and neither is correctness.
 - [x] data descriptors, read and `-D` write

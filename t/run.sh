@@ -1687,6 +1687,95 @@ eq "determinism: the same member's stream is the same after another member" \
 # first and last.
 
 # --------------------------------------------------------------------- #
+# 6g. two members the matcher can find nothing in                       #
+# --------------------------------------------------------------------- #
+# Both of these exist because of a bound sweep, not because of a shape
+# anyone wanted to compress.  Deleting each constant bound in the deflater
+# one at a time left six of eleven green, and the question cc's own sweep
+# ended on is the right one to ask of a survivor: not whether this program
+# reaches the bound, but whether a different one could.
+#
+# Two could.  The floor under HDIST is reached by a member in which no
+# match is found at all, where there is no distance code to count and the
+# field, which carries codes-minus-one, still has to say 1.  And the pair
+# of codes forced for a one-symbol alphabet is reached by a member with
+# exactly one distance code, where a single code of length 1 is an
+# incomplete tree.
+#
+# The fixtures are de Bruijn sequences of order 3 over sixteen symbols:
+# every three-byte window appears exactly once, so there is nothing for the
+# matcher to find, and sixteen symbols at roughly equal counts is four bits
+# each under a dynamic code against eight under the fixed one, so the block
+# type comes out dynamic rather than being decided by the fallback.
+mkdir -p "$TMP/dbr/nm" "$TMP/dbr/one"
+python3 -I -c "
+import sys
+
+
+def debruijn(k, n):
+    a = [0] * k * n
+    seq = []
+
+    def rec(t, p):
+        if t > n:
+            if n % p == 0:
+                seq.extend(a[1:p + 1])
+        else:
+            a[t] = a[t - p]
+            rec(t + 1, p)
+            for j in range(a[t - p] + 1, k):
+                a[t] = j
+                rec(t + 1, t)
+    rec(1, 1)
+    return seq
+
+
+s = bytes(0x41 + c for c in debruijn(16, 3))
+# 4096 bytes, no three of which repeat, plus the first two appended so the
+# window that wraps is present as well.  No match of three bytes exists, so
+# the distance tree has no code in it.
+open(sys.argv[1] + '/m', 'wb').write(s + s[:2])
+# The same sequence with three bytes from the middle appended: one match,
+# of exactly three bytes, so exactly one distance code is used.
+open(sys.argv[2] + '/m', 'wb').write(s + s[100:103])
+" "$TMP/dbr/nm" "$TMP/dbr/one"
+eq "debruijn: the two fixtures are 4,098 and 4,099 bytes on any machine" \
+	"$(wc -c <"$TMP/dbr/nm/m") $(wc -c <"$TMP/dbr/one/m")" "4098 4099"
+(cd "$TMP/dbr" && "$ZIPC" -c -f ../dbr.zip nm one) 2>"$TMP/dbr.err"
+eq "debruijn: -c over them exits 0" "$?" 0
+eq "debruijn: ... and says nothing on stderr" "$(cat "$TMP/dbr.err")" ""
+assert "debruijn: unzip -t accepts both" unzip -tqq "$TMP/dbr.zip"
+eq "debruijn: zipfile testzip finds no bad member" \
+	"$(python3 "$ORACLE" testzip "$TMP/dbr.zip")" OK
+mkdir -p "$TMP/dbrx"
+assert "debruijn: unzip extracts them" \
+	unzip -qq -o -d "$TMP/dbrx" "$TMP/dbr.zip"
+assert "debruijn: ... byte for byte" diff -r "$TMP/dbr" "$TMP/dbrx"
+cd_agree "debruijn" "$TMP/dbr.zip"
+
+# The header, decoded by t/oracle.py out of the stream: BFINAL, HLIT,
+# HDIST, HCLEN and how many distance code lengths are nonzero.  The last
+# field is what these two fixtures are for.
+#
+# Zero of them for the member with no match, which is the all-zero distance
+# tree.  Watched red by taking the floor off the HDIST trim: the field then
+# says 0, which the 5 bits carry as 31, and all three readers refuse it.
+# unzip prints "invalid compressed data to inflate", zipfile raises "too
+# many length or distance symbols" and zipc calls the code-length tree
+# over-subscribed.  Nothing in the suite reached that before this fixture.
+eq "debruijn: no match found, so HDIST is 1 and no distance code is used" \
+	"$(python3 "$ORACLE" dynhdr "$TMP/dbr.zip" nm/m)" "1 257 1 12 0"
+# Two of them for the member with one match, where only one distance code
+# is wanted: a single code of length 1 does not fill a tree, so a second is
+# given the same length.  Watched red with that line deleted, which leaves
+# the field at 1 and is accepted by unzip 6.00, by zlib through zipfile and
+# by zipc's own decoder, all three of which pad an incomplete table.  So
+# the line is there for a reader that refuses one, and this assertion is
+# the only thing that can say it is still being done.
+eq "debruijn: one distance code wanted, two written, since one cannot fill a tree" \
+	"$(python3 "$ORACLE" dynhdr "$TMP/dbr.zip" one/m)" "1 258 24 18 2"
+
+# --------------------------------------------------------------------- #
 # 6f. -D: the sizes and the CRC after the member, not before it         #
 # --------------------------------------------------------------------- #
 # General-purpose bit 3.  The local header's crc, compressed size and
@@ -2840,7 +2929,7 @@ sed -n '/^shared by/s/^/     /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 618
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 629
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -2928,6 +3017,11 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# one is nothing having been written.  The assertion that reads the
 	# method column goes red.
 	#
+	# 250 -> 253 with the two de Bruijn fixtures.  One is python3
+	# having written them, which is a fact about the forge, and two are
+	# -c exiting 0 and saying nothing on stderr, each beside unzip -t
+	# and testzip over an archive that is not there, which go red.
+	#
 	# 249 -> 250 with the call-site count, which is a fact about zipc.c
 	# like the message count above it and is in the oracle part of the
 	# split below rather than the do-nothing part.
@@ -2962,8 +3056,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# against the stand-in.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 250 of these, and no more" \
-		"$selfpass" 250
+	eq "harness: the stand-in run passes 253 of these, and no more" \
+		"$selfpass" 253
 
 	# The same number split three ways, because the README quotes the
 	# split and had been quoting 100 and 114 beside a headline of 247:
@@ -2977,8 +3071,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	eq "harness: ... 119 of them naming an oracle, a forge or zipc.c" \
 		"$selforacle" 119
 	eq "harness: ... 6 the harness checking itself" "$selfharn" 6
-	eq "harness: ... and 125 where doing nothing is the right answer" \
-		"$((selfpass - selforacle - selfharn))" 125
+	eq "harness: ... and 128 where doing nothing is the right answer" \
+		"$((selfpass - selforacle - selfharn))" 128
 fi
 
 echo

@@ -152,6 +152,76 @@ def cmd_btype(path):
             out('%s\t%d\t%d' % (i.filename, b & 1, (b >> 1) & 3))
 
 
+def cmd_dynhdr(path, name):
+    """HLIT, HDIST, HCLEN and the number of nonzero distance code lengths of
+    one member's dynamic block, decoded here rather than reported by zipc.
+
+    The last field is the point: a member in which the matcher found nothing
+    has no distance code at all, and HDIST still has to say 1 because the
+    field counts codes minus one and cannot say zero.  Writing the real zero
+    there underflows into 31 and every reader refuses the stream.
+    """
+    with zipfile.ZipFile(path) as z:
+        i = z.getinfo(name)
+    with open(path, 'rb') as f:
+        f.seek(i.header_offset)
+        nl, el = struct.unpack('<HH', f.read(30)[26:30])
+        f.seek(i.header_offset + 30 + nl + el)
+        raw = f.read(i.compress_size)
+
+    pos = 0
+
+    def rb(n):
+        nonlocal pos
+        v = 0
+        for k in range(n):
+            v |= ((raw[pos // 8] >> (pos % 8)) & 1) << k
+            pos += 1
+        return v
+
+    bfinal, btype = rb(1), rb(2)
+    if btype != 2:
+        sys.exit('%s: BTYPE %d, not a dynamic block' % (name, btype))
+    hlit, hdist, hclen = rb(5) + 257, rb(5) + 1, rb(4) + 4
+    order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+    cl = [0] * 19
+    for k in range(hclen):
+        cl[order[k]] = rb(3)
+
+    # Canonical codes for the code-length alphabet, then the RLE.
+    codes = {}
+    c = 0
+    for ln in range(1, 8):
+        for sym in range(19):
+            if cl[sym] == ln:
+                codes[(ln, c)] = sym
+                c += 1
+        c <<= 1
+
+    def sym():
+        ln, c = 0, 0
+        while ln < 7:
+            c = (c << 1) | rb(1)
+            ln += 1
+            if (ln, c) in codes:
+                return codes[(ln, c)]
+        sys.exit('%s: no code-length symbol in 7 bits' % name)
+
+    lens = []
+    while len(lens) < hlit + hdist:
+        s = sym()
+        if s < 16:
+            lens.append(s)
+        elif s == 16:
+            lens += [lens[-1]] * (rb(2) + 3)
+        elif s == 17:
+            lens += [0] * (rb(3) + 3)
+        else:
+            lens += [0] * (rb(7) + 11)
+    out('%d %d %d %d %d' % (bfinal, hlit, hdist, hclen,
+                            sum(1 for v in lens[hlit:hlit + hdist] if v)))
+
+
 def cmd_testzip(path):
     """zipfile's own CRC check over every member.  Prints OK or the member."""
     with zipfile.ZipFile(path) as z:

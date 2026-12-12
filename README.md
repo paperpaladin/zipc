@@ -192,9 +192,9 @@ and it indexes the current member's own buffer where it is a candidate the
 fresh chain already holds. Deleting the reset leaves the digest where it
 was, with the small member first and with it last.
 
-`make test`: **624 passed, 0 failed**, and then `make overread` and `make
+`make test`: **635 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
-and UBSan and must also be green: 624 there too, in 92 seconds, with nothing
+and UBSan and must also be green: 635 there too, in 92 seconds, with nothing
 on stderr. That run is the one the DEFLATE sweep made worth repeating, since
 it walks the decoder's error paths rather than only its successful ones.
 
@@ -235,8 +235,8 @@ happened to `tarx`.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **250 of the 622
-assertions pass against it**. Those 250 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **253 of the 633
+assertions pass against it**. Those 253 are not reading zipc:
 
 - 119 name an oracle, a forge or `zipc.c` in their own description, and are
   facts about those rather than about the binary. `unzip -t` accepting an
@@ -251,7 +251,7 @@ assertions pass against it**. Those 250 are not reading zipc:
   rule is the two greps that produce them rather than this prose. They had
   been 100, 114 and 6 beside a headline of 247, which is 27 short, and the
   only thing that could have noticed was a reader adding them up.
-- 125 pass because doing nothing is indistinguishable from the right
+- 128 pass because doing nothing is indistinguishable from the right
   answer: `-c` exiting 0 and saying nothing, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
   destination going untouched, the DEFLATE sweep's "every run exits 0 or 1",
@@ -365,6 +365,69 @@ array being bigger than its contents, not where the array lives. Nothing in
 zipc reads past a Huffman table today either, so this is a blind spot and
 not a live bug, and with the sizing reverted the target says the read is
 invisible both ways, which is how it was watched going red.
+
+### The deflater's bounds, swept the same way
+
+Eleven more constant bounds arrived with the deflater, so the sweep was run
+again over those, one deletion at a time, the whole suite each time. Four
+turn the `-O2` suite red on their own: the 32,768-byte window (13 red), the
+cap of 6 on code-length symbol 16 (17), the cap of 138 on symbol 18 (4),
+and the depth limit's retry loop, which is reached by the code-length
+alphabet needing 8 of its 7 bits over the write corpus. The two block-type
+arms and the three dynamic-header fields are in the commit that added them.
+
+Seven survived, and the question `cc`'s own sweep ended on is the one that
+matters for a survivor: not whether this program reaches the bound, but
+whether a different program could. Two could, and both have a fixture now.
+
+A member in which the matcher finds nothing at all reaches the floor of 1
+under HDIST, because that field counts distance codes minus one and has no
+way to say zero. The fixture is a de Bruijn sequence of order 3 over
+sixteen symbols: every three-byte window appears exactly once, so there is
+no match to find, and sixteen roughly equal symbol counts make the dynamic
+code four bits against the fixed code's eight, so the block comes out
+dynamic rather than falling back to stored. Without the floor the field
+says 0, which the 5 bits carry as 31, and all three readers refuse:
+`unzip` says "invalid compressed data to inflate", `zipfile` raises "too
+many length or distance symbols", and zipc calls the code-length tree
+over-subscribed. With the fixture in place that deletion is 5 red; without
+it, it was 0.
+
+The same sequence with three bytes from its middle appended has exactly one
+match, so exactly one distance code, which reaches the pair of codes forced
+for a one-symbol alphabet. Without that line the distance tree holds one
+code of length 1, which is an incomplete tree. `unzip` 6.00, zlib through
+`zipfile` and zipc's own decoder all pad an incomplete table and accept it,
+so what the line buys is a reader that does not, and the written bytes
+differ. `t/oracle.py dynhdr` decodes the block header and counts the
+nonzero distance code lengths, which is 2 with the line and 1 without, and
+that assertion is the only thing in the suite that can say it is still
+being done: deleting the line is 1 red, and it is that one.
+
+Two are over-reads that `-O2` cannot see and the sanitiser can. Deleting
+`if (i + k + DMIN > n)` from the loop that inserts the positions inside a
+match reads up to two bytes past the member, and so does lowering the
+three-byte minimum before the hash; both leave the `-O2` suite at 635
+passed, 0 failed, and under `make test-asan` they are 578 and 584 passed
+with a heap-buffer-overflow in `dhash`. The de Bruijn fixtures are what
+makes the second one reachable at all: it needs a member whose last byte is
+coded as a literal, and a member that ends inside a match never hashes the
+final position.
+
+Three are redundant, which is a result and not a gap:
+
+- the requirement that a hash chain link decrease. The window check
+  already refuses a stale link, since a position from an earlier member
+  gives a distance that underflows past 32,768, and `DCHAIN` bounds the
+  walk, so nothing observable moves.
+- the floor of 257 under HLIT, which is provably redundant. The trim walks
+  down while the entry is zero, and the entry for 256 is the end-of-block
+  symbol that every block uses, so it stops at 257 whatever the floor says.
+- the floor of 4 under HCLEN, which is neither reached nor proven
+  unreachable. It would need code-length symbols 16, 17, 18 and 0 all
+  unused, which means a member using every literal/length and every
+  distance code with no run of three equal code lengths anywhere. No
+  fixture was found for it.
 
 ### One bound the suite cannot see without the sanitiser
 
