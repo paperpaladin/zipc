@@ -13,6 +13,7 @@ test: zipc
 	@t/run.sh ./zipc
 	@$(MAKE) --no-print-directory overread
 	@$(MAKE) --no-print-directory ubsan
+	@$(MAKE) --no-print-directory oom
 
 # zipc parses attacker-chosen offsets and lengths out of a byte buffer, so the
 # sanitiser build is the one that matters.  exitcode=86 is load-bearing: a
@@ -237,8 +238,36 @@ ubsan: zipc.c
 	[ $$rc -ne 0 ] || echo "[ubsan] halts at 86 with halt_on_error, exits $$n and reports to stderr without it"; \
 	exit $$rc
 
+# One of the three diagnostics t/run.sh cannot provoke, provoked here.
+# Section 9 reports "out of memory" as unreached, from seven call sites, and
+# the README said it needed an allocator that says no.  ulimit -v is one:
+# 4 MiB of address space against a 2 MiB archive and malloc returns NULL
+# where it is checked.
+#
+# It is a separate target rather than a case in the suite because of the
+# sanitiser build.  ASan reserves about 15 TB of shadow address space before
+# main, so any RLIMIT_AS or RLIMIT_DATA small enough to make malloc fail
+# stops the program loading at all: measured, "failed to map segment from
+# shared object" and exit 127 under -v, and a ReserveShadowMemoryRange abort
+# at 134 under a larger one.  A case inside t/run.sh would therefore provoke
+# the message under `make test` and not under `make test-asan`, and the
+# census literal cannot be right in both.  So the suite still says 73 of 76
+# and this says the seventy-fourth is reachable.
+#
+# Both directions, because a limit that kills the process for another reason
+# would look the same: the same archive without the limit has to exit 0 and
+# say nothing.  The archive is zeros and stored, so it is the same 2 MiB on
+# any machine.
+OOM_D = t/tmp.oom
+
+oom: zipc
+	@rm -rf $(OOM_D) && mkdir -p $(OOM_D)/t
+	@head -c 2000000 /dev/zero > $(OOM_D)/t/big.bin
+	@cd $(OOM_D) && ../../zipc -c0 -f a.zip t
+	@set -e; rc=0; 	( ulimit -v 4000; ZIPC_DIAGLOG=$(OOM_D)/diag.log ./zipc 		-Tf $(OOM_D)/a.zip >/dev/null 2>$(OOM_D)/lim.err ) 		&& l=0 || l=$$?; 	./zipc -Tf $(OOM_D)/a.zip >/dev/null 2>$(OOM_D)/free.err && f=0 || f=$$?; 	if [ $$l -ne 1 ] || ! grep -q 'out of memory' $(OOM_D)/lim.err; then 		echo "FAIL [oom] under a 4 MiB address-space limit zipc did not"; 		echo "     refuse with 'out of memory' (exit $$l). Either an"; 		echo "     allocation this archive needs is no longer checked, or"; 		echo "     the process died before reaching one:"; 		sed -n 1,3p $(OOM_D)/lim.err; rc=1; 	fi; 	if ! grep -q '^out of memory$$' $(OOM_D)/diag.log 2>/dev/null; then 		echo "FAIL [oom] the refusal reached stderr and not the diagnostic"; 		echo "     log, so die() is not routing through dlog() and section"; 		echo "     9 could never count this message at all."; rc=1; 	fi; 	if [ $$f -ne 0 ] || [ -s $(OOM_D)/free.err ]; then 		echo "FAIL [oom] the same archive without the limit does not read"; 		echo "     cleanly (exit $$f), so the refusal above says nothing"; 		echo "     about the limit:"; 		sed -n 1,3p $(OOM_D)/free.err; rc=1; 	fi; 	[ $$rc -ne 0 ] || echo "[oom] refused at 1 under ulimit -v 4000, exits 0 and silent without it"; 	exit $$rc
+
 clean:
 	rm -f zipc zipc-asan
 	rm -rf t/tmp* .scratch
 
-.PHONY: test test-asan overread ubsan clean
+.PHONY: test test-asan overread ubsan oom clean

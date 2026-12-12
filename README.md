@@ -246,8 +246,8 @@ and it indexes the current member's own buffer where it is a candidate the
 fresh chain already holds. Deleting the reset leaves the digest where it
 was, with the small member first and with it last.
 
-`make test`: **677 passed, 0 failed**, and then `make overread` and `make
-ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
+`make test`: **677 passed, 0 failed**, and then `make overread`, `make
+ubsan` and `make oom`, which are below. `make test-asan` rebuilds the same suite under ASan
 and UBSan and must also be green: 677 there too, in 92 seconds, with nothing
 on stderr. That run is the one the DEFLATE sweep made worth repeating, since
 it walks the decoder's error paths rather than only its successful ones.
@@ -918,10 +918,32 @@ flag, are closed as well: only the compressed size and the name had a forge,
 so two of the four branches of one rule had never run. The write side's
 Zip64 refusal is closed too, by 65535 empty files, which is a claim this
 README had made since the write side landed with nothing running it. Of the
-three left, one is `out of memory`, which needs an allocator that says no;
-a `ulimit -v` small enough to make `xmalloc` fail is not the same figure
-under the `-O2` build and under the sanitiser build, which reserves its
-shadow map up front, so the suite cannot run one number both ways.
+three left, one is `out of memory`, and it turned out to be reachable: a
+`ulimit -v` of 4 MiB against a 2 MiB archive makes `realloc` return NULL
+where it is checked, and `make oom` is that measurement, both directions,
+with the same archive exiting 0 and silent without the limit.
+
+It is a separate target rather than a case in the suite because of the
+sanitiser build. ASan reserves about 15 TB of shadow address space before
+`main`, so any limit small enough to make `malloc` fail stops the program
+loading: measured, "failed to map segment from shared object" and exit 127
+under `-v 4000`, and a `ReserveShadowMemoryRange` abort at 134 under a
+larger one. A case inside the suite would move the numerator under `make
+test` and not under `make test-asan`, and the literal cannot be right in
+both, so section 9 still says 73 of 76 and `make oom` says the
+seventy-fourth is reachable. Watched red two ways: with `bneed`'s NULL
+check removed the limited run exits 2 with "read: Bad address" instead, and
+with `die`'s `dlog` call disabled the message reaches stderr and never the
+log, which is the arm saying section 9 could not count this message at
+all even if a fixture provoked it.
+
+The other two cannot fire at any input. `unsafe_name`'s `empty name` is
+unreachable because `read_cd` refuses a zero-length name with exit 2 before
+the name rule runs, and on the write side a name is built from a path that
+was opened; `member name longer than 65535 bytes` wants a 64 KB name where
+`PATH_MAX` caps a path at 4096. Both checks are correct and neither is
+testable, which is worth saying plainly rather than wrapping in a fixture
+that cannot be built.
 
 The method disagreement is invariant 1 at its sharpest. The data is stored
 and the local header says DEFLATE, so believing one header inflates the

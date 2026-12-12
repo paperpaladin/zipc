@@ -1123,7 +1123,7 @@ turn it into 40 halts.
       which the finding now sits above -- so none of them is the sanitiser
       being noticed. A plant anywhere the suite does not read stderr would
       have left all 472 green, which is what happened to tarx.
-- [ ] every refusal zipc can emit, against the ones the suite provokes
+- [x] every refusal zipc can emit, against the ones the suite provokes
       why: a refusal nothing provokes is not a failing assertion, it is an
       absent one, so no count this suite prints can report it. sqlr read
       every error format out of its own source and found 28 of 68 reached:
@@ -1144,6 +1144,23 @@ turn it into 40 halts.
       thin run. Twenty-one are the DEFLATE decoder's and nine are structural
       refusals in the directory and local-header parsers, which a cut
       archive cannot reach because the backwards scan refuses it first.
+      landed: the last of the three, as `make oom` rather than as a case
+      in the suite. A ulimit -v of 4 MiB against a 2 MiB archive makes
+      realloc return NULL where bneed checks it, so the README's "needs an
+      allocator that says no" had an answer all along, which is this
+      collection's lesson about a BLOCKED note being a claim with a shelf
+      life. Separate target because ASan reserves about 15 TB of shadow
+      address space before main, so any limit small enough to make malloc
+      fail stops the program loading: 127 with "failed to map segment from
+      shared object" under -v 4000 and a ReserveShadowMemoryRange abort at
+      134 under a larger one, both measured. A case in t/run.sh would
+      therefore move the numerator under make test and not under make
+      test-asan, and one literal cannot be right in both.
+      watched red: bneed's NULL check removed, where the limited run exits
+      2 with "read: Bad address" instead; and die()'s dlog call disabled,
+      where the message reaches stderr and never the log, which is the arm
+      saying section 9 could not count the message even with a fixture for
+      it.
       found: two guards cannot fire at any input. unsafe_name's "empty name"
       is unreachable because read_cd rejects a zero-length name with exit 2
       before the name rule runs, and on the write side a name is built from
