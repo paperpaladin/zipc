@@ -20,6 +20,19 @@ The unit is a distinct message text, not a call site.  Three sites share
 `warn_("%s: %s", ...)` and nothing in the log can tell them apart; those are
 reported separately rather than counted as reached, since a pattern that is
 all conversions matches any line at all.
+
+A message text that several sites share hides all but one of them: the text
+is reached as soon as any one site prints it, and the others are then
+indistinguishable from provoked.  cc found twelve call sites that had never
+fired that way, 26 of its 125 sharing text with a twin.  So the summary line
+carries a third number, the call sites behind those messages, and the groups
+that share a text are printed.  A site added beside a provoked twin moves
+that number and nothing else here would notice it.
+
+Keying the inventory on line numbers instead is the obvious repair and the
+wrong one, which is cc's note rather than mine: the key then changes on every
+edit above it, so the reached set is thrown away whenever the file moves, and
+two sites on one line still collide.
 """
 import re
 import sys
@@ -185,6 +198,12 @@ def inventory(path):
     return msgs, skipped
 
 
+def sites(msgs):
+    """Call sites, not distinct texts.  The difference is what a shared
+    message text hides."""
+    return sum(len(v) for v in msgs.values())
+
+
 def main(argv):
     if len(argv) < 2:
         sys.exit(__doc__)
@@ -197,7 +216,7 @@ def main(argv):
     if len(argv) < 3:
         for t in sorted(msgs):
             print("%-5s %s" % (",".join(str(n) for n in msgs[t]), t))
-        print("diag - %d" % len(msgs))
+        print("diag - %d %d" % (len(msgs), sites(msgs)))
         return 0
 
     seen = set()
@@ -220,7 +239,12 @@ def main(argv):
     for ln, name in skipped:
         print("note: %s() at line %d names its text in a variable" %
               (name, ln))
-    print("diag %d %d" % (len(reached), len(msgs) - len(generic)))
+    for t in sorted(msgs, key=lambda t: msgs[t]):
+        if len(msgs[t]) > 1:
+            print("shared by %d sites: %-5s %s" %
+                  (len(msgs[t]), ",".join(str(n) for n in msgs[t]), t))
+    print("diag %d %d %d" %
+          (len(reached), len(msgs) - len(generic), sites(msgs)))
     return 1 if stray else 0
 
 

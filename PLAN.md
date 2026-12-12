@@ -111,11 +111,12 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 622 assertions, 249 pass against a stand-in that prints nothing and
+Of the 623 assertions, 250 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 72 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
-and the run prints the three that are not. The denominator has moved twice:
+and the run prints the three that are not. They come from 99 call sites, 22
+of them behind a text another site shares, and that number is asserted too. The denominator has moved twice:
 the refusal of `-c` without `-0` went when the deflater landed, and `-D`
 brought one back.
 Section 9 measures that and asserts both numbers.

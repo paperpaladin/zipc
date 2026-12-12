@@ -2741,10 +2741,21 @@ fi
 diagline=$(tail -1 "$TMP/diag.out")
 eq "zipc.c can print 75 distinct diagnostics" "$(echo "$diagline" | cut -d' ' -f3)" 75
 eq "this run provoked 72 of them" "$(echo "$diagline" | cut -d' ' -f2)" 72
+# The call sites behind those messages, which is a larger number because
+# eight texts are shared.  A text counts as reached as soon as ONE of its
+# sites prints it, so the others are indistinguishable from provoked: cc
+# found twelve sites that had never fired that way.  22 sites here sit
+# behind a shared text and this is the only number that can see one being
+# added.  Keying the inventory on line numbers instead would throw the
+# reached set away on every edit above it, which is why the count is here
+# rather than a finer key being invented.
+eq "zipc.c prints them from 99 call sites, 22 behind a shared text" \
+	"$(echo "$diagline" | cut -d' ' -f4)" 99
 # The three that are left, printed rather than counted somewhere else, so
 # the figure in the README can be checked against a run instead of being
-# recomputed by hand.
+# recomputed by hand.  The shared groups are printed for the same reason.
 sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
+sed -n '/^shared by/s/^/     /p' "$TMP/diag.out"
 
 # --------------------------------------------------------------------- #
 # How many assertions this run actually made                            #
@@ -2761,7 +2772,7 @@ sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 616
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 617
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -2849,6 +2860,10 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# one is nothing having been written.  The assertion that reads the
 	# method column goes red.
 	#
+	# 249 -> 250 with the call-site count, which is a fact about zipc.c
+	# like the message count above it and is in the oracle part of the
+	# split below rather than the do-nothing part.
+	#
 	# 247 -> 249 with the block type.  One is "every deflated member is
 	# one final block of type 1 or 2", counted the safe way round over
 	# two archives that are not there, and it is beside the assertion
@@ -2879,8 +2894,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# against the stand-in.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 249 of these, and no more" \
-		"$selfpass" 249
+	eq "harness: the stand-in run passes 250 of these, and no more" \
+		"$selfpass" 250
 
 	# The same number split three ways, because the README quotes the
 	# split and had been quoting 100 and 114 beside a headline of 247:
@@ -2891,8 +2906,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	selforacle=$(grep -E '^ok' "$TMP/self.log" | \
 		grep -cE 'unzip|zipinfo|zipfile|funzip|Info-ZIP|forge|zipc\.c|zip -')
 	selfharn=$(grep -cE '^ok   harness' "$TMP/self.log")
-	eq "harness: ... 118 of them naming an oracle, a forge or zipc.c" \
-		"$selforacle" 118
+	eq "harness: ... 119 of them naming an oracle, a forge or zipc.c" \
+		"$selforacle" 119
 	eq "harness: ... 6 the harness checking itself" "$selfharn" 6
 	eq "harness: ... and 125 where doing nothing is the right answer" \
 		"$((selfpass - selforacle - selfharn))" 125

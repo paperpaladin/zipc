@@ -192,9 +192,9 @@ and it indexes the current member's own buffer where it is a candidate the
 fresh chain already holds. Deleting the reset leaves the digest where it
 was, with the small member first and with it last.
 
-`make test`: **622 passed, 0 failed**, and then `make overread` and `make
+`make test`: **623 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
-and UBSan and must also be green: 622 there too, in 92 seconds, with nothing
+and UBSan and must also be green: 623 there too, in 92 seconds, with nothing
 on stderr. That run is the one the DEFLATE sweep made worth repeating, since
 it walks the decoder's error paths rather than only its successful ones.
 
@@ -235,10 +235,10 @@ happened to `tarx`.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **249 of the 620
-assertions pass against it**. Those 249 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **250 of the 621
+assertions pass against it**. Those 250 are not reading zipc:
 
-- 118 name an oracle, a forge or `zipc.c` in their own description, and are
+- 119 name an oracle, a forge or `zipc.c` in their own description, and are
   facts about those rather than about the binary. `unzip -t` accepting an
   archive `zip` wrote, `zipfile` refusing the commented archive, the forge
   having built the tree it was asked for, how many distinct diagnostics the
@@ -738,6 +738,24 @@ forty-three it missed were not a thin run: they are paths nothing in the
 corpus reaches. Two messages are nothing but conversions, `"%s: %s"` at seven
 sites and `"%s: %s: %s"` at two, and are in neither number because no log
 line can say which site printed one.
+
+**99 call sites, 22 of them behind a shared message text.** The unit above
+is a distinct message, not a place in the source, and a message counts as
+reached as soon as one of its sites prints it. Eight texts are shared here:
+`out of memory` at seven sites, `%s: %s` at seven, `write failed` at four,
+`truncated: repeat` and `%s: %s (skipped)` at three each, and `an absolute
+path`, `a symbolic link` and `%s: %s: %s` at two. So a site in a branch
+nothing reaches is indistinguishable from a provoked one, and `cc` found
+twelve of its own that way, 26 of its 125 sites sharing text with a twin.
+The site count is asserted too, which is the only number here that can see
+one being added: watched red by putting a second `an absolute path` in a
+branch no input reaches, which leaves 75 and 72 where they were and moves
+99 to 100.
+
+Keying the inventory on line numbers instead is the obvious repair and the
+wrong one. The key would change on every edit above a site, throwing the
+reached set away whenever the file moves, and two sites on one line would
+still collide.
 
 `sqlr` did this first and found 28 of its 68 error formats reached, with five
 bounds checks that had no file aimed at them. zipc's unreached set was the
