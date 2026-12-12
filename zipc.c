@@ -1344,17 +1344,20 @@ static int ddesc;
  * lets somebody else's reader grade it. */
 static int forcez;
 
-/* Zip64 arrives in two halves.  -Z writes the shape; a size that genuinely
- * needs it is still refused up front, before a byte is written, since
- * nothing leaves memory until the archive is complete.  The alternative is
- * writing a truncated size field and producing an archive that silently
- * decodes to the wrong length. */
+/* A size or a count that genuinely needs Zip64 is still refused up front,
+ * before a byte is written, since nothing leaves memory until the archive is
+ * complete.  -Z does not lift this: it writes the 64-bit fields, so the
+ * format could carry a 5 GB member or a 100,000-member archive, but nothing
+ * here can hold a fixture that size and an untested path writing a 64-bit
+ * length is worse than a refusal.  The alternative to refusing is a
+ * truncated size field and an archive that silently decodes to the wrong
+ * length. */
 static void nozip64(int over, const char *what)
 {
 	if (!over)
 		return;
-	warn_("%s needs Zip64, which is not implemented yet (PLAN item 14)",
-	      what);
+	warn_("%s needs Zip64, and -Z writes the fields without lifting this "
+	      "cap (PLAN item 14)", what);
 	exit(3);
 }
 
@@ -2108,18 +2111,34 @@ static void emit(const char *path, const char *name, int isdir,
 	if (forcez) {
 		bu16(&arc, 0x0001);
 		bu16(&arc, 16);
-		bu64(&arc, data.n);
-		bu64(&arc, blen);
+		/* Zeros with bit 3 set, matching the three zeros the 32-bit
+		 * fields carry: the real sizes are behind the data, and a
+		 * field claiming them here would be a second place for the
+		 * local header to disagree with the directory. */
+		bu64(&arc, dd ? 0 : data.n);
+		bu64(&arc, dd ? 0 : blen);
 	}
 	bwrite(&arc, body, blen);
 	if (dd) {
 		/* The signature is optional in APPNOTE 4.3.9.3 and written
 		 * here, because a reader looking for the descriptor in a
-		 * stream has nothing else to find it by. */
+		 * stream has nothing else to find it by.
+		 *
+		 * Under -Z the two sizes are eight bytes each rather than
+		 * four (APPNOTE 4.3.9.2), so the record is 24 bytes and not
+		 * 16.  Nothing in the record says which form it is in: a
+		 * reader has to have decided that from the entry being
+		 * Zip64, which is why the local header's 0x0001 field above
+		 * is written even though both its sizes are zero here. */
 		bu32(&arc, SIG_DD);
 		bu32(&arc, crc);
-		bu32(&arc, csz);
-		bu32(&arc, sz);
+		if (forcez) {
+			bu64(&arc, blen);
+			bu64(&arc, data.n);
+		} else {
+			bu32(&arc, csz);
+			bu32(&arc, sz);
+		}
 	}
 
 	bu32(&cdir, SIG_CENT);
@@ -2355,9 +2374,11 @@ static const char USAGE[] =
     "  -D  write the sizes and CRC in a descriptor after each member's\n"
     "      data, not in its local header; read support is unconditional\n"
     "  -Z  force Zip64 on every member and on the end record, whatever\n"
-    "      the sizes are; not yet available together with -D\n"
+    "      the sizes are; with -D the descriptor's sizes are 8 bytes\n"
     "exit 0 on success, 1 if a member was refused or skipped, 2 if the\n"
-    "archive is not parseable, 3 if the mode asked for is not implemented.\n";
+    "archive is not parseable, 3 if a size or a member count would need\n"
+    "Zip64, which -Z does not lift: nothing is written rather than a\n"
+    "length field truncated.\n";
 
 int main(int argc, char **argv)
 {
@@ -2442,14 +2463,6 @@ int main(int argc, char **argv)
 		bad("-C only means anything with -x");
 	if (mode == 'c') {
 		storing = store;
-		/* The two together need the descriptor's 8-byte form, which
-		 * is the other half of PLAN item 14 and not written yet.
-		 * Refused rather than written in the 4-byte form beside a
-		 * local header that claims 4.5, which is an archive whose
-		 * two halves disagree about the format version. */
-		if (forcez && ddesc)
-			bad("-Z with -D needs the Zip64 data descriptor, "
-			    "which is not implemented yet (PLAN item 14)");
 		if (i >= argc)
 			bad("-c needs at least one path to put in the archive");
 		for (; i < argc; i++) {

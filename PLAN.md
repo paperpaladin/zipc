@@ -48,7 +48,8 @@ In scope, on both sides:
 * an archive comment, including one that contains the EOCD signature
 
 Exit status: 0 success, 1 something was skipped or refused, 2 the archive is
-not parseable.
+not parseable, 3 a size or a member count would need Zip64, which `-Z`
+does not lift: nothing is written rather than a length field truncated.
 
 ## Status, as of the last commit
 
@@ -92,10 +93,12 @@ real crc and sizes in a descriptor after the member's data, with the
 central directory carrying the real values. Both oracles read it at both
 methods. `-Z` writes the Zip64 shape on every member and on both end
 records, with the 32-bit one saturated, and is graded by all three readers
-in section 6h; `-Z` with `-D` exits 2 until the Zip64 data descriptor
-exists. Writing anything that would need Zip64 (a member or an archive
+in section 6h; with `-D` as well the descriptor's two sizes are eight bytes
+each and the shape is diffed against zipfile's own, in section 6i. Writing
+anything that would need Zip64 (a member or an archive
 over 4 GB, or more than 65534 members) still exits 3 before a byte is
-written rather than truncating a size field.
+written rather than truncating a size field, and `-Z` does not lift that:
+no fixture here can hold a member that size.
 
 Invariant 3 is closed: the per-member and whole-archive declared-size caps,
 the expansion ratio with its size floor, and the decompressor's output
@@ -118,15 +121,15 @@ nothing this suite wrote; all three readers agree about every one. Section
 6g holds two members the matcher can find nothing in, which exist because
 a bound sweep left survivors a different program could reach.
 
-Of the 664 assertions, 260 pass against a stand-in that prints nothing and
+Of the 677 assertions, 262 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
-74 of the 77 distinct diagnostics zipc.c can print are provoked by the run,
-and the run prints the three that are not. They come from 101 call sites, 22
+73 of the 76 distinct diagnostics zipc.c can print are provoked by the run,
+and the run prints the three that are not. They come from 100 call sites, 22
 of them behind a text another site shares, and that number is asserted too.
-The denominator has moved three times: the refusal of `-c` without `-0` went
-when the deflater landed, `-D` brought one back, and `-Z` brought two, one
-for `-Z` on a read mode and one for `-Z` with `-D`.
+The denominator has moved four times: the refusal of `-c` without `-0` went
+when the deflater landed, `-D` brought one back, `-Z` brought two, and one
+of those two went again when the Zip64 data descriptor landed.
 Section 9 measures that and asserts all three numbers.
 
 ## Hard invariant
@@ -802,7 +805,7 @@ turn it into 40 halts.
       watched red: the descriptor left out, 13; the flag left out of the
       central directory so only the local header carries it, 5, which is
       member_data's disagreement check doing its job.
-- [ ] Zip64: extra field, EOCD record, locator, and `-Z`
+- [x] Zip64: extra field, EOCD record, locator, and `-Z`
       partly done: the EOCD record and locator are checked on read, against
       an archive of 65536 empty members. That is one more than the 32-bit
       record can count, so zipfile has to write the Zip64 pair and no
@@ -862,11 +865,45 @@ turn it into 40 halts.
       at 1.0 and 2.0, 1, which is the only assertion that can see it. And
       the other direction, so this cannot pass while -Z does nothing: -c
       without -Z has to write no Zip64 record and saturate nothing.
-      remains: the Zip64 data descriptor's 8-byte sizes. -Z with -D exits
-      2 naming this item rather than writing a 4-byte descriptor behind a
-      local header that claims 4.5, which is an archive whose two halves
-      disagree about the format version.
-- [ ] oracle: unzip and zipinfo, both directions
+      landed: the Zip64 data descriptor, section 6i, which closes the
+      item. With -Z and -D together the descriptor's two sizes are eight
+      bytes each rather than four, so the record is 24 bytes and not 16,
+      and the local header's 0x0001 field is written with both its sizes
+      zero to match the three zeros the 32-bit fields carry.
+      found: nothing in a data descriptor says which form it is in. A
+      reader has to have decided that from the entry being Zip64, so there
+      is no field to check the two halves of the archive against and
+      agreeing with ourselves would prove nothing. What settles it is a
+      third implementation writing the same shape, and zipfile does:
+      through a sink whose seekable() says no, with force_zip64 on every
+      member, which is a combination no archiver on this machine produces
+      and which is a new writer mode in t/oracle.py. Over the round-trip
+      tree both reduce to the same two lines of flag bits, local extra
+      length, version needed, descriptor length, signature and the local
+      field's two sizes: 0x0008 and 0x0808 at 20, 45, 24, 08074b50 and
+      0/0. The second line is the non-ASCII name, where bit 11 is set too,
+      and both writers set it on the same member.
+      proves: unzip -t, unzip and zipfile both extracting to a tree diff
+      -r calls identical, testzip(), read() member by member, the
+      directory diffed three ways, and zipc -T reading zipfile's own
+      Zip64-descriptor archive, which is the direction that would catch us
+      reading our own convention back rather than the format's.
+      found: Info-ZIP is 8 bytes out about the gap, and only about the
+      gap. zipinfo -v says "an extra 16 bytes preceding this file" for a
+      member that follows a 24-byte Zip64 descriptor, where the gap really
+      is 24, and it says 16 for the 16-byte form as well. unzip -t and
+      unzip extracting are both right, because both find the next member
+      through the central directory. Asserted as a divergence.
+      watched red: the descriptor written in the 4-byte form under -Z, 3,
+      the shape comparison against zipfile among them; the local 0x0001
+      field written with the real sizes while bit 3 is set, 3.
+      found: swapping the descriptor's two sizes survives, and that is the
+      divergence already recorded above arriving again. Nothing reads the
+      contents of a descriptor, in either form, because all three readers
+      extract from the central directory. What the shape comparison can
+      see is the length, the signature and the fields around it, not the
+      values inside.
+- [x] oracle: unzip and zipinfo, both directions
       landed: both directions at every method and flag combination that
       exists. Reading, over archives zip wrote at -0, -1, -9 and -X and
       over zipfile's: unzip -t against -T member by member, unzip
@@ -884,8 +921,8 @@ turn it into 40 halts.
       and zipfile extract both to trees diff -r calls identical, and
       zipinfo -v's reading of the directory is diffed against ours on
       both.
-      remains: -Z with -D, which exits 2 until the Zip64 data descriptor
-      exists.
+      landed: -Z with -D, so every combination the oracle section names is
+      graded in both directions now, and the item is closed.
 - [x] oracle: Python zipfile, both directions, testzip
       done: every path this item names. testzip() returns None on the
       stored archive, the deflated one and both -D ones; read() is

@@ -152,6 +152,44 @@ def cmd_btype(path):
             out('%s\t%d\t%d' % (i.filename, b & 1, (b >> 1) & 3))
 
 
+def cmd_ddform(path):
+    """The shape of each data descriptor, without the member's name.
+
+    One line per member with general-purpose bit 3 set: the flag bits, the
+    local extra field's length, the version needed to extract, the bytes
+    between the end of the member's data and whatever follows, and the
+    signature found there.  No name, so two archives written by two
+    implementations over different trees reduce to the same line when they
+    agree about the shape, which is the comparison the Zip64 descriptor
+    needs: nothing in the record says whether its sizes are four bytes or
+    eight, so a reader has to decide that from the entry being Zip64 and
+    the two writers have to mean the same thing by it.
+    """
+    data = open(path, 'rb').read()
+    with zipfile.ZipFile(path) as z:
+        infos = sorted(z.infolist(), key=lambda i: i.header_offset)
+        after = z.start_dir
+    for n, i in enumerate(infos):
+        h = data[i.header_offset:i.header_offset + 30]
+        fl, = struct.unpack('<H', h[6:8])
+        nl, el = struct.unpack('<HH', h[26:30])
+        if not fl & 8:
+            continue
+        end = i.header_offset + 30 + nl + el + i.compress_size
+        nxt = (infos[n + 1].header_offset if n + 1 < len(infos) else after)
+        ex = data[i.header_offset + 30 + nl:i.header_offset + 30 + nl + el]
+        # The local 0x0001 field's two sizes, which nothing extracting the
+        # archive reads: all three readers take the sizes from the central
+        # directory.  Here so the comparison against zipfile covers them,
+        # since zipfile cannot know either size when it writes this field
+        # either and so also writes zeros.
+        z64 = 'none'
+        if el >= 20 and ex[:2] == b'\x01\x00':
+            z64 = '%d/%d' % struct.unpack('<QQ', ex[4:20])
+        out('0x%04x %d %d %d %s %s' % (fl, el, i.extract_version, nxt - end,
+                                       data[end:end + 4].hex(), z64))
+
+
 def cmd_endrec(path):
     """The 32-bit end record's counts and sizes, then the Zip64 record's.
 
@@ -428,10 +466,13 @@ def _members(tree):
 def cmd_write(path, tree, how='deflate'):
     """zipfile writes an archive of `tree` for zipc to read back.
 
-    how: store | deflate | zip64 | stream.  `stream` writes to a pipe-like
-    object so zipfile is forced to emit data descriptors, which `zip` itself
-    will not do; `zip64` forces the Zip64 extra field on every member
-    regardless of size.
+    how: store | deflate | zip64 | stream | zip64dd.  `stream` writes to a
+    pipe-like object so zipfile is forced to emit data descriptors, which
+    `zip` itself will not do; `zip64` forces the Zip64 extra field on every
+    member regardless of size; `zip64dd` does both, which is the one shape
+    no archiver on this machine will produce and the only third
+    implementation of the Zip64 data descriptor available to compare
+    against.
     """
     comp = zipfile.ZIP_STORED if how == 'store' else zipfile.ZIP_DEFLATED
 
@@ -450,12 +491,19 @@ def cmd_write(path, tree, how='deflate'):
         def tell(self):
             return self.f.tell()
 
+    class Pipe(Sink):
+        """Unseekable in the stronger sense: ZipFile checks seekable()."""
+
+        def seekable(self):
+            return False
+
     with open(path, 'wb') as raw:
-        target = Sink(raw) if how == 'stream' else raw
+        target = (Sink(raw) if how == 'stream' else
+                  Pipe(raw) if how == 'zip64dd' else raw)
         with zipfile.ZipFile(target, 'w', comp, allowZip64=True) as z:
             for full, rel in _members(tree):
                 size = os.path.getsize(full)
-                if how == 'zip64':
+                if how in ('zip64', 'zip64dd'):
                     with z.open(zipfile.ZipInfo(rel), 'w',
                                 force_zip64=True) as w:
                         w.write(open(full, 'rb').read())

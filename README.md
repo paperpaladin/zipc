@@ -21,8 +21,8 @@ zipc -t|-T|-x [-v] [-f ARCHIVE] [-C DIR]
 ```
 
 Exit status: 0 success, 1 a member was refused or skipped, 2 the archive is
-not parseable or the command line is wrong, 3 the mode asked for is not
-implemented.
+not parseable or the command line is wrong, 3 a size or a member count
+would need Zip64, which `-Z` does not lift.
 
 ## What does not work
 
@@ -55,13 +55,11 @@ implemented.
   so it agreed about every row it had while `unzip` was putting 0700 on a
   directory member and zipc 0755. `-x` used to read the archive, extract
   nothing, and exit 0.
-- **The Zip64 data descriptor**, which is the one half of Zip64 still
-  missing on the write side. `-Z` writes the shape now, for every member
-  and both end records; `-Z` together with `-D` exits 2 and says which
-  plan item it is waiting on, because the descriptor's sizes would have to
-  be eight bytes each and writing them as four behind a local header
-  claiming version 4.5 is an archive whose two halves disagree about the
-  format. `-D` now writes data descriptors, and what no reader here can grade is the twelve
+- **Zip64 on write is in**, which leaves this bullet about what no reader
+  grades rather than about what is missing. `-Z` writes the shape for
+  every member and both end records, and with `-D` as well the
+  descriptor's two sizes are eight bytes each. What no reader here can
+  grade is the twelve
   bytes inside one: `unzip -t` needs the sixteen bytes to be present, and
   measured with a descriptor holding `0xdeadbeef` and a size of 999, it is
   accepted by `unzip -t`, by `testzip()` and by `zipc -T`, because all
@@ -94,6 +92,31 @@ implemented.
   to the input, `zipinfo -v` names the 0x0001 subfield on all 37 members
   and its reading of the directory is diffed against ours, and the same
   holds with `-0` as well, where both saturated sizes are the same number.
+
+  `-Z` with `-D` is the one shape with no field to check it against:
+  nothing in a data descriptor says whether its sizes are four bytes or
+  eight, so a reader has to have decided that from the entry being Zip64,
+  and agreeing with ourselves would prove nothing. A third implementation
+  writing the same shape is what settles it, and `zipfile` does, through a
+  sink whose `seekable()` says no with `force_zip64` on every member, a
+  combination no archiver here produces. Both reduce to the same two lines
+  of flag bits, local extra length, version needed, descriptor length,
+  signature and the local field's two sizes, the second line being the
+  non-ASCII name where bit 11 is set as well. `zipc -T` also reads
+  `zipfile`'s own such archive, which is the direction that would catch us
+  reading our own convention back rather than the format's. Watched red
+  with the descriptor written in the 4-byte form, and with the local
+  0x0001 field carrying the real sizes while bit 3 is set: 3 each, the
+  comparison against `zipfile` among them. Swapping the descriptor's two
+  sizes survives, which is the divergence below arriving again: nothing
+  reads the contents of a descriptor in either form.
+
+  `zipinfo -v` is 8 bytes out about the gap, and only about the gap. It
+  reports "an extra 16 bytes preceding this file" for a member that
+  follows a 24-byte Zip64 descriptor, where the gap really is 24, and it
+  says 16 for the 16-byte form too. `unzip -t` and `unzip` extracting are
+  both right, because both find the next member through the central
+  directory.
   Watched red five ways: the Zip64 end record not written (11), the
   locator not written (11), the directory field's offset and compressed
   size swapped (7), the local header's field left out (6), and the version
@@ -106,7 +129,10 @@ implemented.
   Writing anything that would need Zip64 --
   a member or an archive over 4 GB, or more than 65534 members -- exits 3
   before a byte is written, rather than truncating a size field and
-  producing an archive that decodes to the wrong length.
+  producing an archive that decodes to the wrong length. `-Z` does not
+  lift that: it writes the 64-bit fields, so the format could carry a 5 GB
+  member, but no fixture here can hold one and an untested path writing a
+  64-bit length is worse than a refusal.
 - **Appending, updating, deleting, member selection, junking paths.** None
   of it. An archive is written once from a list of paths.
 - **Overwriting on extract.** There is no `-o` and no prompt. The leaf is
@@ -220,9 +246,9 @@ and it indexes the current member's own buffer where it is a candidate the
 fresh chain already holds. Deleting the reset leaves the digest where it
 was, with the small member first and with it last.
 
-`make test`: **664 passed, 0 failed**, and then `make overread` and `make
+`make test`: **677 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
-and UBSan and must also be green: 664 there too, in 92 seconds, with nothing
+and UBSan and must also be green: 677 there too, in 92 seconds, with nothing
 on stderr. That run is the one the DEFLATE sweep made worth repeating, since
 it walks the decoder's error paths rather than only its successful ones.
 
@@ -263,10 +289,10 @@ happened to `tarx`.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **260 of the 661
-assertions pass against it**. Those 260 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **262 of the 674
+assertions pass against it**. Those 262 are not reading zipc:
 
-- 119 name an oracle, a forge or `zipc.c` in their own description, and are
+- 120 name an oracle, a forge or `zipc.c` in their own description, and are
   facts about those rather than about the binary. `unzip -t` accepting an
   archive `zip` wrote, `zipfile` refusing the commented archive, the forge
   having built the tree it was asked for, how many distinct diagnostics the
@@ -279,7 +305,7 @@ assertions pass against it**. Those 260 are not reading zipc:
   rule is the two greps that produce them rather than this prose. They had
   been 100, 114 and 6 beside a headline of 247, which is 27 short, and the
   only thing that could have noticed was a reader adding them up.
-- 135 pass because doing nothing is indistinguishable from the right
+- 136 pass because doing nothing is indistinguishable from the right
   answer: `-c` exiting 0 and saying nothing, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
   destination going untouched, the DEFLATE sweep's "every run exits 0 or 1",
@@ -836,7 +862,7 @@ own listing through `sed` before the comparison: 7 of 7 disagree.
 
 ## How many of those refusals the suite provokes
 
-**74 of 77.** Three messages zipc.c can print are still not printed once by
+**73 of 76.** Three messages zipc.c can print are still not printed once by
 the whole run, and the run prints which three they are rather than leaving
 the figure to be worked out by hand. It was 32 when the measurement went
 in.
@@ -856,7 +882,7 @@ corpus reaches. Two messages are nothing but conversions, `"%s: %s"` at seven
 sites and `"%s: %s: %s"` at two, and are in neither number because no log
 line can say which site printed one.
 
-**101 call sites, 22 of them behind a shared message text.** The unit above
+**100 call sites, 22 of them behind a shared message text.** The unit above
 is a distinct message, not a place in the source, and a message counts as
 reached as soon as one of its sites prints it. Eight texts are shared here:
 `out of memory` at seven sites, `%s: %s` at seven, `write failed` at four,
@@ -994,7 +1020,8 @@ passed, 0 failed, which was the whole suite at that commit:
 
 ## Still to come
 
-The Zip64 data descriptor, which is the write side's last Zip64 piece. The deflater is finished as far as the codes go:
+A less greedy match finder, and more than one DEFLATE block per member.
+Both are output size and neither is correctness. The deflater is finished as far as the codes go:
 fixed and dynamic blocks, one per member, chosen by counting the bits each
 would take. What is left of it is a less greedy match finder and more than
 one block per member. Extraction

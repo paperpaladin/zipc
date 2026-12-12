@@ -1974,15 +1974,72 @@ $(python3 "$ORACLE" localhdr "$TMP/wz0.zip" | \
 eq "-Z on a read mode is an error, not a no-op" "$?" 2
 assert "-Z on a read mode says what it is for" \
 	grep -q -- "-Z only means anything with -c" "$TMP/zr.err"
-# -Z with -D is the half that is not written yet: the descriptor's sizes
-# would have to be 8 bytes each.  Refused before anything is written rather
-# than written in the 4-byte form behind a local header claiming 4.5, which
-# is an archive whose two halves disagree about the format version.
-"$ZIPC" -c -Z -D -f "$TMP/wzd.zip" "$TMP/wt" >/dev/null 2>"$TMP/zd.err"
-eq "-Z with -D exits 2 rather than writing a 4-byte descriptor" "$?" 2
-assert "-Z with -D names the Zip64 data descriptor and the plan item" \
-	grep -q "needs the Zip64 data descriptor" "$TMP/zd.err"
-refute "-Z with -D wrote no archive at all" test -e "$TMP/wzd.zip"
+
+# --------------------------------------------------------------------- #
+# 6i. -Z with -D: the descriptor's sizes are eight bytes                #
+# --------------------------------------------------------------------- #
+# Nothing in a data descriptor says whether its two sizes are four bytes
+# or eight.  A reader has to have decided that from the entry being Zip64,
+# so the two halves of the archive have to mean the same thing by it and
+# there is no field to check them against.  What settles it is a third
+# implementation writing the same shape: zipfile does, through a sink whose
+# seekable() says no and force_zip64 on every member, which is a
+# combination no archiver on this machine produces.
+(cd "$TMP/wt" && "$ZIPC" -c -Z -D -f ../wzd.zip w) 2>"$TMP/wzd.err"
+eq "zip64 dd: -c -Z -D exits 0" "$?" 0
+eq "zip64 dd: ... and says nothing on stderr" "$(cat "$TMP/wzd.err")" ""
+assert "zip64 dd: unzip -t accepts it" unzip -tqq "$TMP/wzd.zip"
+eq "zip64 dd: zipfile testzip finds no bad member" \
+	"$(python3 "$ORACLE" testzip "$TMP/wzd.zip")" OK
+cd_agree "zip64 dd" "$TMP/wzd.zip"
+mkdir -p "$TMP/wzdx"
+assert "zip64 dd: unzip extracts it" \
+	unzip -qq -o -d "$TMP/wzdx" "$TMP/wzd.zip"
+assert "zip64 dd: ... to a tree identical to the input" \
+	diff -r "$TMP/wt" "$TMP/wzdx"
+python3 "$ORACLE" extract "$TMP/wzd.zip" "$TMP/wzdp" >/dev/null
+assert "zip64 dd: zipfile extracts to an identical tree too" \
+	diff -r "$TMP/wt" "$TMP/wzdp"
+assert "zip64 dd: zipfile read() equals the file on disk, member by member" \
+	python3 "$ORACLE" verify "$TMP/wzd.zip" "$TMP/wt"
+
+# The shape, against zipfile's own.  Both reduce to one line, which is the
+# flag bits, the local extra field's length, the version needed, the bytes
+# between the member's data and what follows, and the signature there.  The
+# two archives hold different trees on purpose: a comparison that included
+# the names would be comparing the trees instead of the shape.
+python3 "$ORACLE" write "$TMP/pyzd.zip" "$TMP/wt" zip64dd >/dev/null
+python3 "$ORACLE" ddform "$TMP/pyzd.zip" | LC_ALL=C sort -u >"$TMP/py.ddf"
+python3 "$ORACLE" ddform "$TMP/wzd.zip" | LC_ALL=C sort -u >"$TMP/zc.ddf"
+# Two lines, not one: the corpus holds a name that is not ASCII, so bit 11
+# is set on that member as well, and both writers set it on the same one.
+eq "zip64 dd: the shape reduces to two lines, one per flag pair" \
+	"$(wc -l <"$TMP/zc.ddf") $(wc -l <"$TMP/py.ddf")" "2 2"
+dfne "zip64 dd: our descriptor's shape is zipfile's, field for field" \
+	"$TMP/py.ddf" "$TMP/zc.ddf"
+eq "zip64 dd: and that shape is a 24-byte signed descriptor behind 4.5" \
+	"$(tr '\n' '|' <"$TMP/zc.ddf")" \
+	"0x0008 20 45 24 504b0708 0/0|0x0808 20 45 24 504b0708 0/0|"
+# Which is 8 bytes longer than the same archive without -Z, so the 4-byte
+# form is still what -D alone writes.
+eq "zip64 dd: without -Z the same descriptor is 16 bytes and no field" \
+	"$(python3 "$ORACLE" ddform "$TMP/wdd.zip" | LC_ALL=C sort -u | \
+		awk '{print $2, $4, $5, $6}' | sort -u | tr '\n' ' ')" \
+	"0 16 504b0708 none "
+# zipc reading zipfile's, which is the other direction and the one that
+# would catch us reading our own convention back rather than the format's.
+assert "zip64 dd: zipc -T reads zipfile's Zip64 descriptors" \
+	"$ZIPC" -Tf "$TMP/pyzd.zip"
+
+# Info-ZIP is wrong about the gap, and only about the gap.  zipinfo -v
+# reports "an extra 16 bytes preceding this file" for a member that follows
+# a 24-byte Zip64 descriptor, where the gap really is 24 and it says 16 for
+# the 16-byte form as well.  unzip -t and unzip -x are both right, because
+# both find the next member through the central directory; it is the note
+# that is 8 short.  Asserted as a divergence rather than left as a number
+# nobody looked at.
+eq "zip64 dd: zipinfo calls a 24-byte descriptor 16 bytes (known divergence)" \
+	"$(zipinfo -v "$TMP/wzd.zip" | grep -c 'extra 16 bytes')" 10
 
 # --------------------------------------------------------------------- #
 # 7. truncation: every prefix of a real archive                         #
@@ -2997,8 +3054,8 @@ fi
 # ("%s: %s" at seven sites) and are in neither number, since no log line can
 # say which site printed one.
 diagline=$(tail -1 "$TMP/diag.out")
-eq "zipc.c can print 77 distinct diagnostics" "$(echo "$diagline" | cut -d' ' -f3)" 77
-eq "this run provoked 74 of them" "$(echo "$diagline" | cut -d' ' -f2)" 74
+eq "zipc.c can print 76 distinct diagnostics" "$(echo "$diagline" | cut -d' ' -f3)" 76
+eq "this run provoked 73 of them" "$(echo "$diagline" | cut -d' ' -f2)" 73
 # The call sites behind those messages, which is a larger number because
 # eight texts are shared.  A text counts as reached as soon as ONE of its
 # sites prints it, so the others are indistinguishable from provoked: cc
@@ -3007,8 +3064,8 @@ eq "this run provoked 74 of them" "$(echo "$diagline" | cut -d' ' -f2)" 74
 # added.  Keying the inventory on line numbers instead would throw the
 # reached set away on every edit above it, which is why the count is here
 # rather than a finer key being invented.
-eq "zipc.c prints them from 101 call sites, 22 behind a shared text" \
-	"$(echo "$diagline" | cut -d' ' -f4)" 101
+eq "zipc.c prints them from 100 call sites, 22 behind a shared text" \
+	"$(echo "$diagline" | cut -d' ' -f4)" 100
 # The three that are left, printed rather than counted somewhere else, so
 # the figure in the README can be checked against a run instead of being
 # recomputed by hand.  The shared groups are printed for the same reason.
@@ -3030,7 +3087,7 @@ sed -n '/^shared by/s/^/     /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 658
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 671
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -3118,6 +3175,12 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# one is nothing having been written.  The assertion that reads the
 	# method column goes red.
 	#
+	# 260 -> 262 with the Zip64 data descriptor.  One is -c -Z -D exiting
+	# 0, beside unzip -t and testzip over an archive that is not there.
+	# The other is zipfile having written its own Zip64 descriptor
+	# archive for the shape comparison, which is a fact about zipfile.
+	# The comparison itself goes red, since our side is empty.
+	#
 	# 258 -> 260 with the stored leg of -Z: -c0 -Z exiting 0, and the
 	# pair of counts beside it counted the safe way round over an
 	# archive that is not there, which is 0 and 0 either way.
@@ -3171,8 +3234,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# against the stand-in.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 260 of these, and no more" \
-		"$selfpass" 260
+	eq "harness: the stand-in run passes 262 of these, and no more" \
+		"$selfpass" 262
 
 	# The same number split three ways, because the README quotes the
 	# split and had been quoting 100 and 114 beside a headline of 247:
@@ -3183,11 +3246,11 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	selforacle=$(grep -E '^ok' "$TMP/self.log" | \
 		grep -cE 'unzip|zipinfo|zipfile|funzip|Info-ZIP|forge|zipc\.c|zip -')
 	selfharn=$(grep -cE '^ok   harness' "$TMP/self.log")
-	eq "harness: ... 119 of them naming an oracle, a forge or zipc.c" \
-		"$selforacle" 119
+	eq "harness: ... 120 of them naming an oracle, a forge or zipc.c" \
+		"$selforacle" 120
 	eq "harness: ... 6 the harness checking itself" "$selfharn" 6
-	eq "harness: ... and 135 where doing nothing is the right answer" \
-		"$((selfpass - selforacle - selfharn))" 135
+	eq "harness: ... and 136 where doing nothing is the right answer" \
+		"$((selfpass - selforacle - selfharn))" 136
 fi
 
 echo
