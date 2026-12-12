@@ -1336,11 +1336,19 @@ static int storing;		/* -0: store every member, do not deflate */
  * fixture is zipfile's non-seekable path. */
 static int ddesc;
 
-/* Zip64 is PLAN item 14.  Until it exists, anything that would need it is
- * refused up front -- before a byte is written, since nothing leaves memory
- * until the archive is complete -- because the alternative is writing a
- * truncated size field and producing an archive that silently decodes to the
- * wrong length. */
+/* -Z: write every member and the end record in the Zip64 shape whatever the
+ * sizes are.  The format allows it (APPNOTE 4.4.1.4 makes the 4.5 version
+ * the condition, not the size), and it is the only way to reach the path
+ * without a 4 GB file: the read side's Zip64 cases are all forged or come
+ * from zipfile's force_zip64, and an archive of ours in that shape is what
+ * lets somebody else's reader grade it. */
+static int forcez;
+
+/* Zip64 arrives in two halves.  -Z writes the shape; a size that genuinely
+ * needs it is still refused up front, before a byte is written, since
+ * nothing leaves memory until the archive is complete.  The alternative is
+ * writing a truncated size field and producing an archive that silently
+ * decodes to the wrong length. */
 static void nozip64(int over, const char *what)
 {
 	if (!over)
@@ -2063,6 +2071,13 @@ static void emit(const char *path, const char *name, int isdir,
 	unsigned need = method == 8 ? 20 : 10;
 	uint32_t sz = (uint32_t)data.n, csz = (uint32_t)blen;
 	uint64_t off = arc.n;
+	/* 4.5 is the version that introduced Zip64, and it replaces the 2.0
+	 * or 1.0 above rather than sitting beside it: the field says the
+	 * highest feature needed, and unzip reports 4.5 for every member of
+	 * a Zip64 archive zip writes.  The saturated values below are what
+	 * tell a reader to look in the extra field (APPNOTE 4.5.3). */
+	if (forcez)
+		need = 45;
 
 	/* With bit 3 set the three fields below are zero in the local header
 	 * and the real values follow the data.  A directory member has no
@@ -2080,11 +2095,22 @@ static void emit(const char *path, const char *name, int isdir,
 	bu16(&arc, dostime);
 	bu16(&arc, dosdate);
 	bu32(&arc, dd ? 0 : crc);
-	bu32(&arc, dd ? 0 : csz);	/* csz == sz, for STORE */
-	bu32(&arc, dd ? 0 : sz);
+	bu32(&arc, dd ? 0 : forcez ? 0xFFFFFFFFu : csz);  /* csz == sz, STORE */
+	bu32(&arc, dd ? 0 : forcez ? 0xFFFFFFFFu : sz);
 	bu16(&arc, (unsigned)nl);
-	bu16(&arc, 0);		/* no extra field */
+	/* The local header's copy of the 0x0001 field carries both sizes and
+	 * neither the offset nor the disk: those two exist only in the
+	 * directory entry, which is the one record that has an offset to
+	 * saturate.  Both are present even when only one is saturated, which
+	 * is what read_extra's "is there room" rule is written against. */
+	bu16(&arc, forcez ? 20 : 0);
 	bwrite(&arc, name, nl);
+	if (forcez) {
+		bu16(&arc, 0x0001);
+		bu16(&arc, 16);
+		bu64(&arc, data.n);
+		bu64(&arc, blen);
+	}
 	bwrite(&arc, body, blen);
 	if (dd) {
 		/* The signature is optional in APPNOTE 4.3.9.3 and written
@@ -2108,17 +2134,29 @@ static void emit(const char *path, const char *name, int isdir,
 	bu16(&cdir, dostime);
 	bu16(&cdir, dosdate);
 	bu32(&cdir, crc);
-	bu32(&cdir, csz);
-	bu32(&cdir, sz);
+	bu32(&cdir, forcez ? 0xFFFFFFFFu : csz);
+	bu32(&cdir, forcez ? 0xFFFFFFFFu : sz);
 	bu16(&cdir, (unsigned)nl);
-	bu16(&cdir, 0);		/* extra */
+	bu16(&cdir, forcez ? 28 : 0);	/* extra */
 	bu16(&cdir, 0);		/* comment */
 	bu16(&cdir, 0);		/* disk number */
 	bu16(&cdir, 0);		/* internal attributes */
 	bu32(&cdir, (uint32_t)(st->st_mode & 0xFFFFu) << 16 |
 	     (isdir ? 0x10u : 0u));
-	bu32(&cdir, (uint32_t)off);
+	bu32(&cdir, forcez ? 0xFFFFFFFFu : (uint32_t)off);
 	bwrite(&cdir, name, nl);
+	if (forcez) {
+		/* Order is fixed by APPNOTE 4.5.3: uncompressed size,
+		 * compressed size, local header offset, disk start.  The
+		 * last is left out, which is what the field's own length is
+		 * for, and the read side's third forge is the case where a
+		 * field is one value short of what was saturated. */
+		bu16(&cdir, 0x0001);
+		bu16(&cdir, 24);
+		bu64(&cdir, data.n);
+		bu64(&cdir, blen);
+		bu64(&cdir, off);
+	}
 	nwrit++;
 }
 
@@ -2218,13 +2256,44 @@ static void finish(const char *name)
 
 	nozip64(cdoff > 0xFFFFFFFFu, "the archive");
 	bwrite(&arc, cdir.p, cdir.n);
+
+	/* With -Z the 32-bit end record is still written, saturated, and the
+	 * real numbers go in the Zip64 record ahead of it with a locator
+	 * between them.  A reader that knows nothing of Zip64 then sees an
+	 * archive it will refuse rather than one it misreads, and a reader
+	 * that does has to use the locator to find the record: the read side
+	 * asserts that against 65536 empty members, where a reader ignoring
+	 * the locator lists 65535 and exits 0. */
+	uint64_t z64off = arc.n;
+	if (forcez) {
+		bu32(&arc, SIG_Z64EOC);
+		/* The size of the record after this field, which is 56 bytes
+		 * long in total: 12 for the signature and this count, 44
+		 * for the rest.  Variable in the format, so it is written
+		 * rather than implied. */
+		bu64(&arc, 44);
+		bu16(&arc, 3 << 8 | 45);	/* made by Unix, 4.5 */
+		bu16(&arc, 45);			/* needed */
+		bu32(&arc, 0);			/* this disk */
+		bu32(&arc, 0);			/* disk with the directory */
+		bu64(&arc, nwrit);		/* entries on this disk */
+		bu64(&arc, nwrit);		/* entries in total */
+		bu64(&arc, cdsize);
+		bu64(&arc, cdoff);
+
+		bu32(&arc, SIG_Z64LOC);
+		bu32(&arc, 0);		/* disk holding the Zip64 record */
+		bu64(&arc, z64off);
+		bu32(&arc, 1);		/* disks in total */
+	}
+
 	bu32(&arc, SIG_EOCD);
 	bu16(&arc, 0);		/* this disk */
 	bu16(&arc, 0);		/* disk with the central directory */
-	bu16(&arc, (unsigned)nwrit);	/* entries on this disk */
-	bu16(&arc, (unsigned)nwrit);	/* entries in total */
-	bu32(&arc, (uint32_t)cdsize);
-	bu32(&arc, (uint32_t)cdoff);
+	bu16(&arc, forcez ? 0xFFFFu : (unsigned)nwrit);	/* entries here */
+	bu16(&arc, forcez ? 0xFFFFu : (unsigned)nwrit);	/* entries in total */
+	bu32(&arc, forcez ? 0xFFFFFFFFu : (uint32_t)cdsize);
+	bu32(&arc, forcez ? 0xFFFFFFFFu : (uint32_t)cdoff);
 	bu16(&arc, 0);		/* no archive comment */
 
 	/* Sized to the archive before it is written.  These two hold bytes
@@ -2273,7 +2342,7 @@ static char *top_name(const char *path)
  * and did nothing. A usage message is a promise about the binary it ships
  * with, not about the plan. */
 static const char USAGE[] =
-    "usage: zipc -c [-0] [-D] [-f ARCHIVE] PATH... |\n"
+    "usage: zipc -c [-0] [-D] [-Z] [-f ARCHIVE] PATH... |\n"
     "       zipc -t|-T|-x [-v] [-f ARCHIVE] [-C DIR]\n"
     "  -c  create an archive of PATH..., directories recursed in sorted order\n"
     "  -0  store, do not deflate; without it each member is deflated and\n"
@@ -2285,8 +2354,8 @@ static const char USAGE[] =
     "  -f  archive file; '-' or omitted means stdin for -t/-T, stdout for -c\n"
     "  -D  write the sizes and CRC in a descriptor after each member's\n"
     "      data, not in its local header; read support is unconditional\n"
-    "not implemented yet, and refused rather than ignored:\n"
-    "  -Z  force Zip64\n"
+    "  -Z  force Zip64 on every member and on the end record, whatever\n"
+    "      the sizes are; not yet available together with -D\n"
     "exit 0 on success, 1 if a member was refused or skipped, 2 if the\n"
     "archive is not parseable, 3 if the mode asked for is not implemented.\n";
 
@@ -2331,6 +2400,9 @@ int main(int argc, char **argv)
 			case 'D':
 				ddesc = 1;
 				break;
+			case 'Z':
+				forcez = 1;
+				break;
 			case 'f':
 				if (s[1])
 					arcname = s + 1;
@@ -2358,8 +2430,6 @@ int main(int argc, char **argv)
 		}
 	}
 
-	(void)bu64;		/* Zip64 write, PLAN item 14 */
-
 	if (!mode) {
 		fputs(USAGE, stderr);
 		return 2;
@@ -2372,6 +2442,14 @@ int main(int argc, char **argv)
 		bad("-C only means anything with -x");
 	if (mode == 'c') {
 		storing = store;
+		/* The two together need the descriptor's 8-byte form, which
+		 * is the other half of PLAN item 14 and not written yet.
+		 * Refused rather than written in the 4-byte form beside a
+		 * local header that claims 4.5, which is an archive whose
+		 * two halves disagree about the format version. */
+		if (forcez && ddesc)
+			bad("-Z with -D needs the Zip64 data descriptor, "
+			    "which is not implemented yet (PLAN item 14)");
 		if (i >= argc)
 			bad("-c needs at least one path to put in the archive");
 		for (; i < argc; i++) {
@@ -2389,6 +2467,8 @@ int main(int argc, char **argv)
 		bad("-0 only means anything with -c");
 	if (ddesc)
 		bad("-D only means anything with -c");
+	if (forcez)
+		bad("-Z only means anything with -c");
 
 	slurp(arcname);
 	End e;

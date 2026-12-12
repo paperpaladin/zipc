@@ -90,9 +90,12 @@ cent over the 210 KB determinism fixture, 35,125 bytes against `zip -9`'s
 `-D` writes general-purpose bit 3: three zeros in the local header and the
 real crc and sizes in a descriptor after the member's data, with the
 central directory carrying the real values. Both oracles read it at both
-methods. `-Z` is still not implemented and exits 2. Writing anything that would need Zip64 (a member or an archive
-over 4 GB, or more than 65534 members) exits 3 before a byte is written
-rather than truncating a size field.
+methods. `-Z` writes the Zip64 shape on every member and on both end
+records, with the 32-bit one saturated, and is graded by all three readers
+in section 6h; `-Z` with `-D` exits 2 until the Zip64 data descriptor
+exists. Writing anything that would need Zip64 (a member or an archive
+over 4 GB, or more than 65534 members) still exits 3 before a byte is
+written rather than truncating a size field.
 
 Invariant 3 is closed: the per-member and whole-archive declared-size caps,
 the expansion ratio with its size floor, and the decompressor's output
@@ -115,15 +118,16 @@ nothing this suite wrote; all three readers agree about every one. Section
 6g holds two members the matcher can find nothing in, which exist because
 a bound sweep left survivors a different program could reach.
 
-Of the 635 assertions, 253 pass against a stand-in that prints nothing and
+Of the 664 assertions, 260 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
-72 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
-and the run prints the three that are not. They come from 99 call sites, 22
-of them behind a text another site shares, and that number is asserted too. The denominator has moved twice:
-the refusal of `-c` without `-0` went when the deflater landed, and `-D`
-brought one back.
-Section 9 measures that and asserts both numbers.
+74 of the 77 distinct diagnostics zipc.c can print are provoked by the run,
+and the run prints the three that are not. They come from 101 call sites, 22
+of them behind a text another site shares, and that number is asserted too.
+The denominator has moved three times: the refusal of `-c` without `-0` went
+when the deflater landed, `-D` brought one back, and `-Z` brought two, one
+for `-Z` on a read mode and one for `-Z` with `-D`.
+Section 9 measures that and asserts all three numbers.
 
 ## Hard invariant
 
@@ -831,8 +835,37 @@ turn it into 40 halts.
       about Zip64. unzip calls the field corrupt and zipfile raises; all
       three refuse, by three different routes, and that is asserted.
       watched red: the usize arm of read_extra deleted, 5.
-      remaining: the Zip64 data descriptor's 8-byte sizes, and -Z on
-      write.
+      landed: -Z on write, section 6h. Every member gets 4.5 in its
+      version-needed field, 0xFFFFFFFF in both local size fields with a
+      20-byte 0x0001 field behind the name, 0xFFFFFFFF in all three
+      directory fields with a 24-byte one, and the archive gets a Zip64
+      end record and a locator with the 32-bit record saturated ahead of
+      them.
+      proves: unzip -t, unzip and zipfile both extracting to a tree diff
+      -r calls identical, testzip(), read() member by member, the
+      directory diffed three ways, and zipinfo -v naming a 24-byte 0x0001
+      subfield on all 37 members, which is Info-ZIP saying it parsed the
+      field rather than skipped it. With -0 as well, because the method
+      and the Zip64 shape are independent the same way bit 3 and the
+      method are. The fields are read out of the file rather than inferred
+      from the sizes they resolve to: a reader ignoring the extra field
+      would get the right answer too if the 32-bit fields still held the
+      real numbers, so the assertion is on the 0xFFFFFFFF itself.
+      found: the forges on the read side only ever graded our reading. -Z
+      is the first thing that puts our own Zip64 writing in front of
+      somebody else's reader, and it was accepted first time, which is
+      worth recording because it is the same shape as the deflater: a
+      claim nothing we believe can satisfy on its own.
+      watched red: the Zip64 end record not written, 11; the locator not
+      written, 11; the directory field's offset and compressed size
+      swapped, 7; the local header's field left out, 6; the version left
+      at 1.0 and 2.0, 1, which is the only assertion that can see it. And
+      the other direction, so this cannot pass while -Z does nothing: -c
+      without -Z has to write no Zip64 record and saturate nothing.
+      remains: the Zip64 data descriptor's 8-byte sizes. -Z with -D exits
+      2 naming this item rather than writing a 4-byte descriptor behind a
+      local header that claims 4.5, which is an archive whose two halves
+      disagree about the format version.
 - [ ] oracle: unzip and zipinfo, both directions
       landed: both directions at every method and flag combination that
       exists. Reading, over archives zip wrote at -0, -1, -9 and -X and
@@ -846,9 +879,13 @@ turn it into 40 halts.
       here that has to use a data descriptor rather than the central
       directory. It refuses ours and zipfile's in the same words, which is
       in section 6f.
-      remains: -Z, which the oracle section above names as one of the
-      combinations. There is nothing to grade until the write side can
-      produce it.
+      landed: -Z, which was the one combination the oracle section named
+      and nothing could grade. unzip -t accepts -c -Z and -c0 -Z, unzip
+      and zipfile extract both to trees diff -r calls identical, and
+      zipinfo -v's reading of the directory is diffed against ours on
+      both.
+      remains: -Z with -D, which exits 2 until the Zip64 data descriptor
+      exists.
 - [x] oracle: Python zipfile, both directions, testzip
       done: every path this item names. testzip() returns None on the
       stored archive, the deflated one and both -D ones; read() is

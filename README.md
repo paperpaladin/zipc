@@ -4,13 +4,15 @@ A ZIP archive reader and writer in one C11 file.
 No libraries, no shelling out.
 
 ```
-zipc -c [-0] [-D] [-f ARCHIVE] PATH...   write an archive of PATH...
+zipc -c [-0] [-D] [-Z] [-f ARCHIVE] PATH...   write an archive of PATH...
 zipc -t|-T|-x [-v] [-f ARCHIVE] [-C DIR]
   -c  create; directories are recursed in sorted order
   -0  store, do not deflate; without it each member is deflated and falls
       back to stored when deflating made it bigger
   -D  write each member's sizes and CRC in a descriptor after its data
       rather than in its local header; read support is unconditional
+  -Z  force the Zip64 shape on every member and on the end record
+      whatever the sizes are; not yet available together with -D
   -t  list the central directory; -tv long-form
   -T  test: decompress every member and check its CRC-32, write nothing
   -x  extract into -C DIR, or the current directory
@@ -53,8 +55,13 @@ implemented.
   so it agreed about every row it had while `unzip` was putting 0700 on a
   directory member and zipc 0755. `-x` used to read the archive, extract
   nothing, and exit 0.
-- **Zip64 on write** (`-Z`) exits 2. It is read unconditionally. `-D` now
-  writes data descriptors, and what no reader here can grade is the twelve
+- **The Zip64 data descriptor**, which is the one half of Zip64 still
+  missing on the write side. `-Z` writes the shape now, for every member
+  and both end records; `-Z` together with `-D` exits 2 and says which
+  plan item it is waiting on, because the descriptor's sizes would have to
+  be eight bytes each and writing them as four behind a local header
+  claiming version 4.5 is an archive whose two halves disagree about the
+  format. `-D` now writes data descriptors, and what no reader here can grade is the twelve
   bytes inside one: `unzip -t` needs the sixteen bytes to be present, and
   measured with a descriptor holding `0xdeadbeef` and a size of 999, it is
   accepted by `unzip -t`, by `testzip()` and by `zipc -T`, because all
@@ -75,7 +82,28 @@ implemented.
   off the directory before anything is decompressed; `unzip -t` accepts
   that archive and `zipfile` names the member bad. With room in the field
   for one of two saturated sizes, all three refuse: `unzip` calls the extra
-  field corrupt and `zipfile` raises rather than naming a bad member. Writing anything that would need Zip64 --
+  field corrupt and `zipfile` raises rather than naming a bad member.
+
+  `-Z` is what grades our own writing of all that, since the forges above
+  only grade our reading. Over the round-trip tree it saturates both size
+  fields of all 37 local headers, all three fields of every directory
+  entry with a 24-byte 0x0001 field behind them, the version-needed field
+  at 4.5, and the 32-bit end record's counts and sizes, with the real
+  numbers in a Zip64 end record a locator points at. `unzip -t` accepts
+  it, `unzip` and `zipfile` extract it to a tree `diff -r` calls identical
+  to the input, `zipinfo -v` names the 0x0001 subfield on all 37 members
+  and its reading of the directory is diffed against ours, and the same
+  holds with `-0` as well, where both saturated sizes are the same number.
+  Watched red five ways: the Zip64 end record not written (11), the
+  locator not written (11), the directory field's offset and compressed
+  size swapped (7), the local header's field left out (6), and the version
+  left at 1.0 and 2.0 (1, which is the only assertion that can see it).
+  The 32-bit record being saturated matters on its own: a reader that
+  knows nothing of Zip64 then refuses the archive rather than believing
+  65,535 entries, and the assertion that `-c` without `-Z` writes no
+  Zip64 record at all is what stops this passing while `-Z` does nothing.
+
+  Writing anything that would need Zip64 --
   a member or an archive over 4 GB, or more than 65534 members -- exits 3
   before a byte is written, rather than truncating a size field and
   producing an archive that decodes to the wrong length.
@@ -192,9 +220,9 @@ and it indexes the current member's own buffer where it is a candidate the
 fresh chain already holds. Deleting the reset leaves the digest where it
 was, with the small member first and with it last.
 
-`make test`: **635 passed, 0 failed**, and then `make overread` and `make
+`make test`: **664 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
-and UBSan and must also be green: 635 there too, in 92 seconds, with nothing
+and UBSan and must also be green: 664 there too, in 92 seconds, with nothing
 on stderr. That run is the one the DEFLATE sweep made worth repeating, since
 it walks the decoder's error paths rather than only its successful ones.
 
@@ -235,8 +263,8 @@ happened to `tarx`.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **253 of the 633
-assertions pass against it**. Those 253 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **260 of the 661
+assertions pass against it**. Those 260 are not reading zipc:
 
 - 119 name an oracle, a forge or `zipc.c` in their own description, and are
   facts about those rather than about the binary. `unzip -t` accepting an
@@ -251,7 +279,7 @@ assertions pass against it**. Those 253 are not reading zipc:
   rule is the two greps that produce them rather than this prose. They had
   been 100, 114 and 6 beside a headline of 247, which is 27 short, and the
   only thing that could have noticed was a reader adding them up.
-- 128 pass because doing nothing is indistinguishable from the right
+- 135 pass because doing nothing is indistinguishable from the right
   answer: `-c` exiting 0 and saying nothing, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
   destination going untouched, the DEFLATE sweep's "every run exits 0 or 1",
@@ -808,7 +836,7 @@ own listing through `sed` before the comparison: 7 of 7 disagree.
 
 ## How many of those refusals the suite provokes
 
-**72 of 75.** Three messages zipc.c can print are still not printed once by
+**74 of 77.** Three messages zipc.c can print are still not printed once by
 the whole run, and the run prints which three they are rather than leaving
 the figure to be worked out by hand. It was 32 when the measurement went
 in.
@@ -819,7 +847,7 @@ environment names a file: the format string, or the refusal reason, rather
 than the rendered line, so the comparison against the literals in the source
 is string equality. `t/diag.py` pulls the message argument of those four out
 of `zipc.c`, plus every reason a function returns, and diffs the two sets.
-Section 9 of the suite asserts both numbers against literals, and the
+Section 9 of the suite asserts all three numbers against literals, and the
 denominator moving is the moment to ask whether the new message has a fixture.
 
 The log held 2,003 messages on the run that first measured this, so the
@@ -828,7 +856,7 @@ corpus reaches. Two messages are nothing but conversions, `"%s: %s"` at seven
 sites and `"%s: %s: %s"` at two, and are in neither number because no log
 line can say which site printed one.
 
-**99 call sites, 22 of them behind a shared message text.** The unit above
+**101 call sites, 22 of them behind a shared message text.** The unit above
 is a distinct message, not a place in the source, and a message counts as
 reached as soon as one of its sites prints it. Eight texts are shared here:
 `out of memory` at seven sites, `%s: %s` at seven, `write failed` at four,
@@ -838,8 +866,8 @@ nothing reaches is indistinguishable from a provoked one, and `cc` found
 twelve of its own that way, 26 of its 125 sites sharing text with a twin.
 The site count is asserted too, which is the only number here that can see
 one being added: watched red by putting a second `an absolute path` in a
-branch no input reaches, which leaves 75 and 72 where they were and moves
-99 to 100.
+branch no input reaches, which leaves the two message counts where they
+were and moves the site count up by one.
 
 Keying the inventory on line numbers instead is the obvious repair and the
 wrong one. The key would change on every edit above a site, throwing the
@@ -966,7 +994,7 @@ passed, 0 failed, which was the whole suite at that commit:
 
 ## Still to come
 
-Zip64 on the write side. The deflater is finished as far as the codes go:
+The Zip64 data descriptor, which is the write side's last Zip64 piece. The deflater is finished as far as the codes go:
 fixed and dynamic blocks, one per member, chosen by counting the bits each
 would take. What is left of it is a less greedy match finder and more than
 one block per member. Extraction

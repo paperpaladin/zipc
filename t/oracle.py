@@ -152,6 +152,32 @@ def cmd_btype(path):
             out('%s\t%d\t%d' % (i.filename, b & 1, (b >> 1) & 3))
 
 
+def cmd_endrec(path):
+    """The 32-bit end record's counts and sizes, then the Zip64 record's.
+
+    Two lines: "eocd entries-here entries-total cdsize cdoff" and either
+    "zip64 entries-here entries-total cdsize cdoff" or "zip64 none".  The
+    point is to read the saturated values rather than infer them from a
+    reader that coped: a reader using the Zip64 record is proof the record
+    is right, not proof the 32-bit one says 0xFFFF where it should.
+    """
+    data = open(path, 'rb').read()
+    i = data.rfind(b'PK\x05\x06')
+    if i < 0:
+        sys.exit('no end-of-central-directory record')
+    here, total, size, off = struct.unpack('<HHII', data[i + 8:i + 20])
+    out('eocd %d %d %d %d' % (here, total, size, off))
+    if i < 20 or data[i - 20:i - 16] != b'PK\x06\x07':
+        out('zip64 none')
+        return
+    zoff = struct.unpack('<Q', data[i - 20 + 8:i - 20 + 16])[0]
+    if data[zoff:zoff + 4] != b'PK\x06\x06':
+        sys.exit('the locator points at %d, which is not a Zip64 record' % zoff)
+    zhere, ztotal, zsize, zoff2 = struct.unpack('<QQQQ', data[zoff + 24:
+                                                              zoff + 56])
+    out('zip64 %d %d %d %d' % (zhere, ztotal, zsize, zoff2))
+
+
 def cmd_dynhdr(path, name):
     """HLIT, HDIST, HCLEN and the number of nonzero distance code lengths of
     one member's dynamic block, decoded here rather than reported by zipc.

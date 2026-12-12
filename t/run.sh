@@ -1886,6 +1886,105 @@ assert "-D on a read mode says what it is for" \
 	grep -q -- "-D only means anything with -c" "$TMP/dr.err"
 
 # --------------------------------------------------------------------- #
+# 6h. -Z: the Zip64 shape on every member, whatever the sizes are       #
+# --------------------------------------------------------------------- #
+# The read side's Zip64 cases are all forged, or come from zipfile's
+# force_zip64, because no archiver writes the shape for a small file.  -Z
+# does, which is the only way our own Zip64 writing can be graded by
+# somebody else's reader rather than by our own.  Four 0xFFFFFFFF size
+# fields per member and a 0xFFFF entry count in the 32-bit end record, with
+# the real numbers in the 0x0001 extra fields and in the Zip64 end record
+# the locator points at.
+(cd "$TMP/wt" && "$ZIPC" -c -Z -f ../wz.zip w) 2>"$TMP/wz.err"
+eq "zip64 write: -c -Z exits 0" "$?" 0
+eq "zip64 write: ... and says nothing on stderr" "$(cat "$TMP/wz.err")" ""
+assert "zip64 write: unzip -t accepts it" unzip -tqq "$TMP/wz.zip"
+eq "zip64 write: zipfile testzip finds no bad member" \
+	"$(python3 "$ORACLE" testzip "$TMP/wz.zip")" OK
+cd_agree "zip64 write" "$TMP/wz.zip"
+mkdir -p "$TMP/wzx"
+assert "zip64 write: unzip extracts it" \
+	unzip -qq -o -d "$TMP/wzx" "$TMP/wz.zip"
+assert "zip64 write: ... to a tree identical to the input" \
+	diff -r "$TMP/wt" "$TMP/wzx"
+python3 "$ORACLE" extract "$TMP/wz.zip" "$TMP/wzp" >/dev/null
+assert "zip64 write: zipfile extracts to an identical tree too" \
+	diff -r "$TMP/wt" "$TMP/wzp"
+assert "zip64 write: zipfile read() equals the file on disk, member by member" \
+	python3 "$ORACLE" verify "$TMP/wz.zip" "$TMP/wt"
+
+# That all three readers got the right sizes is not by itself proof the
+# fields are saturated: a reader that ignored the extra field entirely
+# would also be right if the 32-bit fields still held the real numbers.
+# So read those fields rather than the sizes they resolve to.
+python3 "$ORACLE" localhdr "$TMP/wz.zip" >"$TMP/wz.loc"
+eq "zip64 write: every local header saturates both of its size fields" \
+	"$(awk -F'\t' '$4!=4294967295 || $5!=4294967295' "$TMP/wz.loc" | wc -l) \
+$(wc -l <"$TMP/wz.loc")" "0 37"
+python3 "$ORACLE" versions "$TMP/wz.zip" >"$TMP/wz.ver"
+eq "zip64 write: and every member needs 4.5 to extract, not 1.0 or 2.0" \
+	"$(awk -F'\t' '$3!=45' "$TMP/wz.ver" | wc -l)" 0
+# Info-ZIP's own reading of the extra field, which is it saying it parsed
+# the field rather than skipped it.  28 bytes in the directory: the header,
+# both sizes and the local-header offset.
+eq "zip64 write: zipinfo names a 24-byte 0x0001 subfield on all 37 members" \
+	"$(zipinfo -v "$TMP/wz.zip" | \
+		grep -c 'ID 0x0001 (PKWARE 64-bit sizes) and 24 data bytes')" 37
+# The two end records.  The 32-bit one has to be saturated or a reader that
+# does not know about Zip64 silently believes 65535 entries; the Zip64 one
+# carries the real count, and the locator is how it is found.
+eq "zip64 write: the 32-bit end record is saturated and the Zip64 one is real" \
+	"$(python3 "$ORACLE" endrec "$TMP/wz.zip" | \
+		awk '{print $1, $2, $3, ($1=="eocd" ? ($4==4294967295) : ($4>0))}' | \
+		tr '\n' ' ')" \
+	"eocd 65535 65535 1 zip64 37 37 1 "
+# And without -Z there is no Zip64 record at all, which is the other half:
+# an archive that always carried one would satisfy every assertion above
+# while -Z did nothing.
+eq "zip64 write: without -Z the same tree gets no Zip64 record" \
+	"$(python3 "$ORACLE" endrec "$TMP/wdef.zip" | sed -n 2p)" "zip64 none"
+eq "zip64 write: ... and no local header saturates a size field" \
+	"$(python3 "$ORACLE" localhdr "$TMP/wdef.zip" | \
+		awk -F'\t' '$4==4294967295 || $5==4294967295' | wc -l)" 0
+
+# -0 and -Z together, because the method and the Zip64 shape are
+# independent the same way bit 3 and the method are: a stored member's two
+# size fields are the same number, so a saturated pair there is the case
+# where both corrections come out of the extra field and have to agree.
+(cd "$TMP/wt" && "$ZIPC" -c0 -Z -f ../wz0.zip w) 2>"$TMP/wz0.err"
+eq "zip64 write: -c0 -Z exits 0" "$?" 0
+assert "zip64 write: unzip -t accepts the stored one too" \
+	unzip -tqq "$TMP/wz0.zip"
+eq "zip64 write: zipfile testzip finds no bad member there either" \
+	"$(python3 "$ORACLE" testzip "$TMP/wz0.zip")" OK
+cd_agree "zip64 write stored" "$TMP/wz0.zip"
+mkdir -p "$TMP/wz0x"
+assert "zip64 write: unzip extracts the stored one" \
+	unzip -qq -o -d "$TMP/wz0x" "$TMP/wz0.zip"
+assert "zip64 write: ... to a tree identical to the input" \
+	diff -r "$TMP/wt" "$TMP/wz0x"
+eq "zip64 write: ... with every member stored and every local size saturated" \
+	"$(python3 "$ORACLE" info "$TMP/wz0.zip" | awk -F'\t' '$2!=0' | wc -l) \
+$(python3 "$ORACLE" localhdr "$TMP/wz0.zip" | \
+		awk -F'\t' '$4!=4294967295 || $5!=4294967295' | wc -l)" "0 0"
+
+# -Z says nothing about reading an archive, so it is an error on -t and -T
+# rather than a no-op, the same as -0 and -D.
+"$ZIPC" -Z -tf "$TMP/wz.zip" >/dev/null 2>"$TMP/zr.err"
+eq "-Z on a read mode is an error, not a no-op" "$?" 2
+assert "-Z on a read mode says what it is for" \
+	grep -q -- "-Z only means anything with -c" "$TMP/zr.err"
+# -Z with -D is the half that is not written yet: the descriptor's sizes
+# would have to be 8 bytes each.  Refused before anything is written rather
+# than written in the 4-byte form behind a local header claiming 4.5, which
+# is an archive whose two halves disagree about the format version.
+"$ZIPC" -c -Z -D -f "$TMP/wzd.zip" "$TMP/wt" >/dev/null 2>"$TMP/zd.err"
+eq "-Z with -D exits 2 rather than writing a 4-byte descriptor" "$?" 2
+assert "-Z with -D names the Zip64 data descriptor and the plan item" \
+	grep -q "needs the Zip64 data descriptor" "$TMP/zd.err"
+refute "-Z with -D wrote no archive at all" test -e "$TMP/wzd.zip"
+
+# --------------------------------------------------------------------- #
 # 7. truncation: every prefix of a real archive                         #
 # --------------------------------------------------------------------- #
 # A ZIP keeps its index at the end, so every proper prefix of one is an
@@ -2674,12 +2773,14 @@ eq "-c with no paths exits 2" "$?" 2
 eq "-0 on a read mode is an error, not a no-op" "$?" 2
 
 # A flag the parser does not handle must be refused, and the usage text must
-# not be advertising it. -C, -D and -Z were all listed as if they worked; -C
-# and -D work now and have moved into the top half of the usage text.
-# The usage line has to be there before "it does not mention -C" means
+# not be advertising it. -C, -D and -Z were all listed as if they worked and
+# all three do now, so the letter here is one the parser has never had: the
+# property is about an unknown flag, not about those three, and section 6h
+# is where -Z is graded.
+# The usage line has to be there before "it does not mention -Q" means
 # anything: grep finds nothing in an empty file either, so the refute below
 # passed against a program that printed no usage at all.
-for m in Z; do
+for m in Q; do
 	"$ZIPC" "-$m" -tf "$TMP/d9.zip" >/dev/null 2>"$TMP/uf.err"
 	eq "-$m is refused rather than ignored" "$?" 2
 	assert "-$m prints a usage line, which does offer -t" \
@@ -2896,8 +2997,8 @@ fi
 # ("%s: %s" at seven sites) and are in neither number, since no log line can
 # say which site printed one.
 diagline=$(tail -1 "$TMP/diag.out")
-eq "zipc.c can print 75 distinct diagnostics" "$(echo "$diagline" | cut -d' ' -f3)" 75
-eq "this run provoked 72 of them" "$(echo "$diagline" | cut -d' ' -f2)" 72
+eq "zipc.c can print 77 distinct diagnostics" "$(echo "$diagline" | cut -d' ' -f3)" 77
+eq "this run provoked 74 of them" "$(echo "$diagline" | cut -d' ' -f2)" 74
 # The call sites behind those messages, which is a larger number because
 # eight texts are shared.  A text counts as reached as soon as ONE of its
 # sites prints it, so the others are indistinguishable from provoked: cc
@@ -2906,8 +3007,8 @@ eq "this run provoked 72 of them" "$(echo "$diagline" | cut -d' ' -f2)" 72
 # added.  Keying the inventory on line numbers instead would throw the
 # reached set away on every edit above it, which is why the count is here
 # rather than a finer key being invented.
-eq "zipc.c prints them from 99 call sites, 22 behind a shared text" \
-	"$(echo "$diagline" | cut -d' ' -f4)" 99
+eq "zipc.c prints them from 101 call sites, 22 behind a shared text" \
+	"$(echo "$diagline" | cut -d' ' -f4)" 101
 # The three that are left, printed rather than counted somewhere else, so
 # the figure in the README can be checked against a run instead of being
 # recomputed by hand.  The shared groups are printed for the same reason.
@@ -2929,7 +3030,7 @@ sed -n '/^shared by/s/^/     /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 629
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 658
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -3017,6 +3118,20 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# one is nothing having been written.  The assertion that reads the
 	# method column goes red.
 	#
+	# 258 -> 260 with the stored leg of -Z: -c0 -Z exiting 0, and the
+	# pair of counts beside it counted the safe way round over an
+	# archive that is not there, which is 0 and 0 either way.
+	#
+	# 253 -> 258 with -Z.  Two are -c -Z exiting 0 and saying nothing on
+	# stderr, each beside unzip -t and testzip over an archive that is
+	# not there.  Two are counted the safe way round over a file that is
+	# not there: no member contradicting the 4.5 rule, and no local
+	# header saturating a size field without -Z.  Both are beside the
+	# count of rows, which is 37 against zipc and 0 against the stand-in.
+	# One is -Z with -D having written no archive, which a program that
+	# writes nothing also satisfies, beside the exit status and the
+	# message, which go red.
+	#
 	# 250 -> 253 with the two de Bruijn fixtures.  One is python3
 	# having written them, which is a fact about the forge, and two are
 	# -c exiting 0 and saying nothing on stderr, each beside unzip -t
@@ -3056,8 +3171,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# against the stand-in.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 253 of these, and no more" \
-		"$selfpass" 253
+	eq "harness: the stand-in run passes 260 of these, and no more" \
+		"$selfpass" 260
 
 	# The same number split three ways, because the README quotes the
 	# split and had been quoting 100 and 114 beside a headline of 247:
@@ -3071,8 +3186,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	eq "harness: ... 119 of them naming an oracle, a forge or zipc.c" \
 		"$selforacle" 119
 	eq "harness: ... 6 the harness checking itself" "$selfharn" 6
-	eq "harness: ... and 128 where doing nothing is the right answer" \
-		"$((selfpass - selforacle - selfharn))" 128
+	eq "harness: ... and 135 where doing nothing is the right answer" \
+		"$((selfpass - selforacle - selfharn))" 135
 fi
 
 echo
