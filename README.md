@@ -192,9 +192,9 @@ and it indexes the current member's own buffer where it is a candidate the
 fresh chain already holds. Deleting the reset leaves the digest where it
 was, with the small member first and with it last.
 
-`make test`: **619 passed, 0 failed**, and then `make overread` and `make
+`make test`: **622 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
-and UBSan and must also be green: 619 there too, in 92 seconds, with nothing
+and UBSan and must also be green: 622 there too, in 92 seconds, with nothing
 on stderr. That run is the one the DEFLATE sweep made worth repeating, since
 it walks the decoder's error paths rather than only its successful ones.
 
@@ -235,10 +235,10 @@ happened to `tarx`.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **249 of the 617
+place, a shell script that prints nothing and exits 0, and **249 of the 620
 assertions pass against it**. Those 249 are not reading zipc:
 
-- 101 name an oracle, a forge or `zipc.c` in their own description, and are
+- 118 name an oracle, a forge or `zipc.c` in their own description, and are
   facts about those rather than about the binary. `unzip -t` accepting an
   archive `zip` wrote, `zipfile` refusing the commented archive, the forge
   having built the tree it was asked for, how many distinct diagnostics the
@@ -246,7 +246,12 @@ assertions pass against it**. Those 249 are not reading zipc:
   assertions that an oracle gets something wrong. (Counted by that word
   appearing in the assertion's name, which is a mechanical rule and not a
   judgement about each one.)
-- 115 pass because doing nothing is indistinguishable from the right
+
+  All three numbers are asserted in the suite against literals now, and the
+  rule is the two greps that produce them rather than this prose. They had
+  been 100, 114 and 6 beside a headline of 247, which is 27 short, and the
+  only thing that could have noticed was a reader adding them up.
+- 125 pass because doing nothing is indistinguishable from the right
   answer: `-c` exiting 0 and saying nothing, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
   destination going untouched, the DEFLATE sweep's "every run exits 0 or 1",

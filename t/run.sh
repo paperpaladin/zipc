@@ -2881,6 +2881,21 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
 	eq "harness: the stand-in run passes 249 of these, and no more" \
 		"$selfpass" 249
+
+	# The same number split three ways, because the README quotes the
+	# split and had been quoting 100 and 114 beside a headline of 247:
+	# the three bullets were 27 short of the number above them and
+	# nothing could say so.  Each part is pinned here instead, and the
+	# rule is these two greps rather than a sentence, so the parts
+	# cannot drift away from the total they add up to.
+	selforacle=$(grep -E '^ok' "$TMP/self.log" | \
+		grep -cE 'unzip|zipinfo|zipfile|funzip|Info-ZIP|forge|zipc\.c|zip -')
+	selfharn=$(grep -cE '^ok   harness' "$TMP/self.log")
+	eq "harness: ... 118 of them naming an oracle, a forge or zipc.c" \
+		"$selforacle" 118
+	eq "harness: ... 6 the harness checking itself" "$selfharn" 6
+	eq "harness: ... and 125 where doing nothing is the right answer" \
+		"$((selfpass - selforacle - selfharn))" 125
 fi
 
 echo
