@@ -1485,16 +1485,22 @@ hdr = ''.join('h%05dX' % i for i in range(40))
 fill = ('the quick brown fox jumps over the lazy dog\n' * 800)[:32000]
 open(d + '/far', 'w').write(hdr + fill + hdr)
 open(d + '/near', 'w').write(hdr + fill)
+# One short member, where writing a set of code lengths down costs more than
+# coding 61 bytes with them saves, so the block-type decision has to come out
+# the other way.  Without a member like this every deflated member in the
+# suite was dynamic and an encoder with no fixed arm left would have passed.
+open(d + '/short', 'w').write(
+    'a short line of text, and the same short line of text again.\n')
 " "$TMP/dfl/d"
-eq "deflate: the three encoder fixtures were built" \
-	"$(find "$TMP/dfl/d" -type f | wc -l)" 4
+eq "deflate: the five encoder fixtures were built" \
+	"$(find "$TMP/dfl/d" -type f | wc -l)" 5
 (cd "$TMP/dfl" && "$ZIPC" -c -f ../dfl.zip d) 2>"$TMP/dfl.err"
 eq "deflate: -c over them exits 0" "$?" 0
 assert "deflate: unzip -t accepts them" unzip -tqq "$TMP/dfl.zip"
 eq "deflate: zipfile testzip finds no bad member there either" \
 	"$(python3 "$ORACLE" testzip "$TMP/dfl.zip")" OK
 mkdir -p "$TMP/dflx"
-assert "deflate: unzip extracts all four" unzip -qq -o -d "$TMP/dflx" "$TMP/dfl.zip"
+assert "deflate: unzip extracts all five" unzip -qq -o -d "$TMP/dflx" "$TMP/dfl.zip"
 assert "deflate: ... byte for byte" diff -r "$TMP/dfl" "$TMP/dflx"
 python3 "$ORACLE" info "$TMP/dfl.zip" >"$TMP/dfl.info"
 dsz() { awk -F'\t' -v n="d/$1" '$1==n{print $4}' "$TMP/dfl.info"; }
@@ -1507,6 +1513,22 @@ eq "deflate: a repeat 32280 bytes back costs under 20 bytes, not 280" \
 	"$(test "$(( $(dsz far) - $(dsz near) ))" -lt 20 && echo yes)" yes
 eq "deflate: ... and it was a deflated member, not a stored one" \
 	"$(awk -F'\t' '$1=="d/far"{print $2}' "$TMP/dfl.info")" 8
+
+# Which block type each deflated member got, read out of the first byte of
+# its stream rather than claimed by zipc.  Both arms have to fire or the
+# decision is not being made: a small member's dynamic code lengths cost
+# more to write down than they save and a large one's save far more, so an
+# encoder that always picked one of the two would pass every oracle check
+# above.  This is the assertion that the new path ran, which ed25519 needed
+# an operation counter for and which nothing else here can supply: unzip,
+# zipinfo and zipfile all read both types without a word.
+python3 "$ORACLE" btype "$TMP/dfl.zip" >"$TMP/dfl.btype"
+python3 "$ORACLE" btype "$TMP/wdef.zip" >>"$TMP/dfl.btype"
+eq "deflate: every deflated member is one final block of type 1 or 2" \
+	"$(awk -F'\t' '$2!=1 || ($3!=1 && $3!=2)' "$TMP/dfl.btype" | wc -l)" 0
+eq "deflate: ... the short one is fixed and the long ones dynamic" \
+	"$(awk -F'\t' '$1=="d/short"{print $3}' "$TMP/dfl.btype") \
+$(awk -F'\t' '$3==2' "$TMP/dfl.btype" | wc -l | awk '{print ($1>3)}')" "1 1"
 
 # -0 still means what it said: every member stored, no deflating at all.
 eq "deflate: -c0 leaves every member of the same tree stored" \
@@ -1523,6 +1545,18 @@ eq "deflate: -c0 leaves every member of the same tree stored" \
 # archives as well as on ours, because "every deflated member says 20" is
 # also true of an archive with no deflated member in it.
 (cd "$TMP/wt" && rm -f ../iz9.zip && zip -q -9 -X -r ../iz9.zip w)
+
+# The whole archive against Info-ZIP's over the same tree, which is the
+# figure the README quotes.  zip -9's total is printed rather than pinned,
+# since a different Info-ZIP may deflate differently and that is not a
+# failure here; the first field is ours being there at all, because an
+# empty value satisfies both inequalities on its own.
+czsz=$(wc -c <"$TMP/wdef.zip")
+iz9sz=$(wc -c <"$TMP/iz9.zip")
+echo "     totals     zipc -c $czsz, zip -9 $iz9sz over the same tree"
+eq "deflate: the archive is within one per cent of zip -9 over the same tree" \
+	"$(awk -v a="$czsz" -v b="$iz9sz" \
+		'BEGIN { print (a + 0 > 0), (a < b * 1.01) }')" "1 1"
 vcheck() {
 	python3 "$ORACLE" versions "$2" >"$TMP/vers.txt"
 	eq "versions: $1 says 1.0 on every stored member and 2.0 on every deflated one" \
@@ -1589,7 +1623,7 @@ assert "determinism: unzip -t accepts the one the digest is taken from" \
 
 # The digest of the compressed bytes, against a literal.  Nothing else in
 # this file can see a change in the encoder's choices: the stream below is
-# 45,149 bytes and a chain depth of 8 instead of 128 makes it 60,316, and
+# 35,125 bytes and a chain depth of 8 instead of 128 makes it 44,009, and
 # unzip, zipinfo and zipfile accept both without a word.  Measured, with
 # DCHAIN at 8: this assertion and the size beside it go red and nothing
 # else in the suite does.
@@ -1601,17 +1635,45 @@ assert "determinism: unzip -t accepts the one the digest is taken from" \
 # would not have.
 eq "determinism: the stream's sha256 is the one written down here" \
 	"$(python3 "$ORACLE" rawsha "$TMP/det/d1.zip" mixed.txt)" \
-	b8cf150a24b78460c1b7285936173124d6073a8a1637062583def17a7b71bfdd
-eq "determinism: ... and it is 45,149 bytes, printed so a move can be read" \
+	ecf8abc1862835de55d97933d96cc256dd3f619f6c246fc407a2930bd6430455
+eq "determinism: ... and it is 35,125 bytes, printed so a move can be read" \
 	"$(python3 "$ORACLE" info "$TMP/det/d1.zip" | awk -F'\t' '{print $4}')" \
-	45149
+	35125
+# The block type, out of the first byte of the stream: bit 0 is BFINAL and
+# bits 1 and 2 are BTYPE, so 1 2 is one final dynamic-Huffman block.  This
+# member is where the dynamic half is worth having, and zip -9 agrees about
+# the type over the same bytes.
+eq "determinism: the stream is one final dynamic-Huffman block" \
+	"$(python3 "$ORACLE" btype "$TMP/det/d1.zip")" \
+	"$(printf 'mixed.txt\t1\t2')"
+
+# What the dynamic codes are worth against Info-ZIP over the same member.
+# zip -9's figure is printed rather than pinned, since a different Info-ZIP
+# may deflate differently; zipc's is pinned above.  Before the dynamic half
+# the same member was 45,149 bytes, so what is left over zip -9 is the
+# greedy matching with no lazy evaluation and not the codes.
+(cd "$TMP/det/one" && rm -f ../z9.zip ../z1.zip && \
+	zip -q -9 -X ../z9.zip mixed.txt && zip -q -1 -X ../z1.zip mixed.txt)
+d1sz=$(python3 "$ORACLE" info "$TMP/det/d1.zip" | awk -F'\t' '{print $4}')
+z9sz=$(python3 "$ORACLE" info "$TMP/det/z9.zip" | awk -F'\t' '{print $4}')
+z1sz=$(python3 "$ORACLE" info "$TMP/det/z1.zip" | awk -F'\t' '{print $4}')
+echo "     sizes      zipc $d1sz, zip -9 $z9sz, zip -1 $z1sz"
+# The first field is zipc's own size being there at all: without it the
+# comparison is satisfied by an empty value, which is what a program that
+# writes no archive leaves behind, and both inequalities then hold.
+eq "determinism: zipc is within 10 per cent of zip -9 and beats zip -1" \
+	"$(awk -v a="$d1sz" -v b="$z9sz" -v c="$z1sz" \
+		'BEGIN { print (a + 0 > 0), (a < b * 1.10), (a < c) }')" "1 1 1"
+eq "determinism: zip -9 writes a dynamic block for the same member too" \
+	"$(python3 "$ORACLE" btype "$TMP/det/z9.zip")" \
+	"$(printf 'mixed.txt\t1\t2')"
 
 # The same member after another one, which is the half about state that
 # outlives a member.  dmatch clears the hash heads for this reason.
 (cd "$TMP/det/two" && "$ZIPC" -c -f ../d3.zip a-first.txt mixed.txt)
 eq "determinism: the same member's stream is the same after another member" \
 	"$(python3 "$ORACLE" rawsha "$TMP/det/d3.zip" mixed.txt)" \
-	b8cf150a24b78460c1b7285936173124d6073a8a1637062583def17a7b71bfdd
+	ecf8abc1862835de55d97933d96cc256dd3f619f6c246fc407a2930bd6430455
 # What that assertion is NOT: a witness that the clearing is load-bearing.
 # With the loop that resets dhead deleted, the digest does not move, and
 # the reason is worth writing down rather than leaving as a fixture that
@@ -2699,7 +2761,7 @@ sed -n '/^not provoked/s/^not provoked: */     unprovoked  /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 610
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 616
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
@@ -2787,6 +2849,14 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# one is nothing having been written.  The assertion that reads the
 	# method column goes red.
 	#
+	# 247 -> 249 with the block type.  One is "every deflated member is
+	# one final block of type 1 or 2", counted the safe way round over
+	# two archives that are not there, and it is beside the assertion
+	# naming which member got which type, which goes red.  The other is
+	# zip -9 writing a dynamic block for the determinism fixture, which
+	# is a fact about Info-ZIP's archive and is in the file as the
+	# precondition for comparing sizes against it.
+	#
 	# 243 -> 247 with the version-needed field: the three assertions that
 	# no member contradicts the rule are 0 = 0 over an archive that is
 	# not there, and each is beside a count of the members that goes red.
@@ -2809,8 +2879,8 @@ if [ -z "${ZIPC_SELFTEST:-}" ]; then
 	# against the stand-in.
 	selfpass=$(grep -c '^ok' "$TMP/self.log")
 	selftotal=$(grep -cE '^(ok|FAIL)' "$TMP/self.log")
-	eq "harness: the stand-in run passes 247 of these, and no more" \
-		"$selfpass" 247
+	eq "harness: the stand-in run passes 249 of these, and no more" \
+		"$selfpass" 249
 fi
 
 echo

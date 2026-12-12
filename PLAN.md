@@ -5,8 +5,8 @@
 `zipc` is a ZIP archive reader and writer: one C11 file, no libraries, no
 shelling out.
 
-As of the last commit the write side deflates with fixed Huffman codes and
-no dynamic ones. This section describes the finished tool, the
+As of the last commit the write side deflates with both fixed and dynamic
+Huffman codes, one block per member. This section describes the finished tool, the
 thing a plan is for; "Status, as of the last commit" below says what the
 binary actually does, and the binary itself refuses the unimplemented modes
 instead of accepting them silently. The pointer is here because this was
@@ -74,15 +74,18 @@ safe and writing through it. Seven archives are extracted by zipc and by
 `unzip` and the two trees diffed, and the write corpus round-trips back to
 `diff -r` identical.
 
-`-c` deflates: one fixed-Huffman block per member, greedy matches out of a
-hash chain, and a fallback to stored for a member the deflater did not make
-smaller. Info-ZIP `unzip -t` accepts those archives, `unzip` and `zipfile`
-extract them to a tree `diff -r` calls identical to the input, and both
-oracles read the methods back the way zipc wrote them: the corpus's 300 KB
-of urandom stored, its 1.6 MB of repeating text deflated to under a
-twentieth. Dynamic Huffman codes are not written, which costs output size
-and nothing else: over 5 MB of word soup zipc writes 560,087 bytes where
-`zip -9` writes 356,279.
+`-c` deflates: one block per member, greedy matches out of a hash chain,
+and a fallback to stored for a member the deflater did not make smaller.
+The block is fixed-code or dynamic-code, whichever costs fewer bits for
+that member's own symbol counts, and both arms fire on the corpus: the
+61-byte member takes fixed codes and the long ones dynamic, read out of
+the first byte of each stream. Info-ZIP `unzip -t` accepts those archives,
+`unzip` and `zipfile` extract them to a tree `diff -r` calls identical to
+the input, and both oracles read the methods back the way zipc wrote them:
+the corpus's 300 KB of urandom stored, its 1.6 MB of repeating text
+deflated to under a twentieth. What the greedy matching costs is 5.5 per
+cent over the 210 KB determinism fixture, 35,125 bytes against `zip -9`'s
+33,281.
 
 `-D` writes general-purpose bit 3: three zeros in the local header and the
 real crc and sizes in a descriptor after the member's data, with the
@@ -108,7 +111,7 @@ all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
 and both have their `-x` leg now.
 
-Of the 613 assertions, 247 pass against a stand-in that prints nothing and
+Of the 619 assertions, 249 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 72 of the 75 distinct diagnostics zipc.c can print are provoked by the run,
@@ -587,7 +590,7 @@ turn it into 40 halts.
       run, so the two-runs-are-identical check could not see it, and
       Info-ZIP is no oracle for member order either (zip -r writes files
       before subdirectories, in neither sorted nor readdir order).
-- [ ] `-c` deflating, with per-member fallback to stored
+- [x] `-c` deflating, with per-member fallback to stored
       landed: fixed Huffman codes (RFC 1951 3.2.6), one block per member,
       greedy matches from a hash chain of 32768 buckets walked 128 deep,
       and a per-member fallback to stored when the stream came out no
@@ -631,7 +634,7 @@ turn it into 40 halts.
       depth at all.
       found: the digest is the only thing in the suite that can see the
       encoder's choices. With DCHAIN at 8 instead of 128 the same member
-      comes out 60,316 bytes instead of 45,149 with a different digest, and
+      comes out 44,009 bytes instead of 35,125 with a different digest, and
       unzip, zipinfo and zipfile accept both without a word; that
       assertion and the size beside it go red and nothing else does.
       found: clearing the hash heads between members is not observable, so
@@ -668,12 +671,49 @@ turn it into 40 halts.
       unmeasured: with the flag extended to directories, unzip -t exits 0,
       unzip extracts the tree identically and testzip() returns None. Both
       comments say measured now, and the first one is a check.
-      remains: dynamic Huffman codes, which is what the output size is
-      short of. Over 5 MB of word soup zipc writes 560,087 bytes where
-      zip -9 writes 356,279, measured. Also unmeasured: how much of that
-      gap is the fixed codes and how much is greedy matching with no lazy
-      evaluation, which needs the dynamic half before it can be told
-      apart.
+      landed: dynamic Huffman codes (RFC 1951 3.2.7), and with them the
+      answer to what the gap was made of. The match pass now fills a token
+      array and counts the symbols, and the block is written with fixed
+      codes or with code lengths built from those counts, whichever costs
+      fewer bits. Two-queue Huffman over the leaves in frequency order,
+      the lengths run-length coded with symbols 16, 17 and 18 and that
+      sequence coded by a third Huffman code, and a depth limit enforced
+      by halving every count and rebuilding.
+      proves: unzip -t, unzip extracting to a tree diff -r calls
+      identical, testzip(), read() member by member, the directory diffed
+      three ways, and the block type read out of the first byte of each
+      stream rather than claimed by zipc: bit 0 BFINAL, bits 1 and 2
+      BTYPE. That last one is the assertion that the new path ran, which
+      no oracle can supply because unzip, zipinfo and zipfile all read
+      both block types without a word.
+      found: the answer is that almost all of the gap was the codes. The
+      210 KB determinism fixture goes from 45,149 bytes to 35,125 against
+      zip -9's 33,281, so the greedy matching with no lazy evaluation is
+      worth 5.5 per cent and the fixed codes were worth 35. Over the
+      round-trip tree, 1,817,387 to 1,632,889 against zip -9's 1,633,000,
+      which is 111 bytes apart and says nothing about either encoder: that
+      tree is 5 MB of mixed binary and 300 KB of urandom.
+      found: the 5 MB word soup the previous figures were measured over
+      cannot be reproduced, because the fixture was never written down and
+      three guesses at it give zip -9 totals of 651,318, 732,588 and
+      814,012 against a recorded 356,279. The figures above are the
+      suite's own two, which it builds and prints on every run.
+      found: the depth limit is reached, and by the alphabet nobody would
+      expect. Over the write corpus no literal/length tree goes past 9 of
+      its 15, but the code-length tree needs 8 of its 7, so the halving
+      loop fires on a real member rather than on a hypothetical one.
+      Measured by printing every tree's depth, and watched red by
+      returning before the retry: unzip -t and testzip both reject the
+      archive, since an 8 does not fit in the 3-bit field that carries it.
+      watched red: the cost comparison forced to dynamic, 1, which is the
+      short member's block type; forced to fixed, 6, including the digest
+      going back to b8cf150a, which is what says the two passes the
+      commit before this one split out were byte-exact. HDIST written one
+      too large, the extra bits after 16, 17 and 18 left out, and the
+      code-length codes written LSB-first instead of MSB-first: each is 8
+      or more, every one of them an oracle refusing bytes we invented.
+      remains: a less greedy match finder, and more than one block per
+      member. Both are size and neither is correctness.
 - [x] data descriptors, read and `-D` write
       partly done: the read half is checked. zipfile's non-seekable path is
       the forge, since zip 3.0 will not write a data descriptor to a file,
@@ -1168,7 +1208,8 @@ turn it into 40 halts.
       dynamic Huffman codes, -Z, one DEFLATE block per member rather than
       32 KB ones, no overwrite on extract, no mtime restored, no appending
       or member selection, and the twelve bytes inside a data descriptor
-      that no reader here grades.
+      that no reader here grades. The first of those has since landed, so
+      that bullet is now about the greedy match finder.
       found: three claims in it had gone stale under this session's work
       and none of them would have failed a test. The buffer count was five
       where the deflater added a sixth; "13 mutations were planted in the

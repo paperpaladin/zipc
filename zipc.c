@@ -1612,6 +1612,150 @@ static void fixlens(uint8_t ll[288], uint8_t dl[30])
 		dl[i] = 5;
 }
 
+/* The extra bits that follow code-length symbols 16, 17 and 18 (RFC 1951
+ * 3.2.7).  The decoder reads these widths inline; the encoder needs them as
+ * a table because it costs the sequence before writing it. */
+static const uint8_t clext[19] =
+    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 7 };
+
+/* Code lengths for freq[0..n), zero for a symbol that never occurs and
+ * nothing longer than limit.  Two-queue Huffman: the leaves in increasing
+ * frequency and the internal nodes in the order they are built, which is
+ * also increasing, so each step takes the smaller of two queue heads and no
+ * heap is needed. */
+static void hlens(const uint32_t *freq, int n, int limit, uint8_t *len)
+{
+	uint32_t f[286], nf[2 * 286];
+	int idx[286], par[2 * 286];
+
+	for (int i = 0; i < n; i++) {
+		f[i] = freq[i];
+		len[i] = 0;
+	}
+	for (;;) {
+		int m = 0;
+
+		for (int i = 0; i < n; i++)
+			if (f[i])
+				idx[m++] = i;
+		if (!m)
+			return;	/* nothing used: every length stays zero */
+		if (m == 1) {
+			/* One symbol cannot fill a tree, and an incomplete
+			 * table is something a decoder may accept, pad or
+			 * reject.  A second code of the same length makes it
+			 * complete, which is what zlib's deflate does, so no
+			 * reader has to be trusted on that point. */
+			len[idx[0]] = 1;
+			len[idx[0] ? 0 : 1] = 1;
+			return;
+		}
+		/* Ascending by frequency, and equal frequencies keep their
+		 * symbol order, so the tree is a function of the counts. */
+		for (int i = 1; i < m; i++) {
+			int v = idx[i], j = i - 1;
+
+			while (j >= 0 && f[idx[j]] > f[v]) {
+				idx[j + 1] = idx[j];
+				j--;
+			}
+			idx[j + 1] = v;
+		}
+		for (int i = 0; i < m; i++) {
+			nf[i] = f[idx[i]];
+			par[i] = -1;
+		}
+		int li = 0, ii = m, nx = m;
+		while ((m - li) + (nx - ii) > 1) {
+			int pick[2] = { 0, 0 };
+
+			for (int k = 0; k < 2; k++) {
+				if (li < m && (ii >= nx || nf[li] <= nf[ii]))
+					pick[k] = li++;
+				else
+					pick[k] = ii++;
+			}
+			nf[nx] = nf[pick[0]] + nf[pick[1]];
+			par[pick[0]] = par[pick[1]] = nx;
+			par[nx] = -1;
+			nx++;
+		}
+		int over = 0;
+		for (int i = 0; i < m; i++) {
+			int d = 0;
+
+			for (int p = par[i]; p >= 0; p = par[p])
+				d++;
+			len[idx[i]] = (uint8_t)d;
+			if (d > limit)
+				over = 1;
+		}
+		if (!over)
+			return;
+		/* Deeper than the field that carries it.  Halving every
+		 * nonzero count keeps their order and flattens the
+		 * distribution, and every count reaches 1 eventually, where
+		 * the tree is balanced and at most nine deep over 286
+		 * symbols, so this terminates. */
+		for (int i = 0; i < n; i++)
+			if (f[i])
+				f[i] = (f[i] + 1) / 2;
+	}
+}
+
+/* RFC 1951 3.2.7's run-length coding of the code lengths themselves: 16
+ * repeats the previous length 3 to 6 times, 17 writes 3 to 10 zeros and 18
+ * writes 11 to 138.  Fills rs with the symbols and rx with their extra
+ * values, and returns how many there are. */
+static int clrle(const uint8_t *cl, int total, uint8_t *rs, uint8_t *rx)
+{
+	int nr = 0, i = 0;
+
+	while (i < total) {
+		int v = cl[i], run = 1;
+
+		while (i + run < total && cl[i + run] == v)
+			run++;
+		if (!v) {
+			while (run >= 11) {
+				int k = run > 138 ? 138 : run;
+
+				rs[nr] = 18;
+				rx[nr++] = (uint8_t)(k - 11);
+				i += k;
+				run -= k;
+			}
+			while (run >= 3) {
+				int k = run > 10 ? 10 : run;
+
+				rs[nr] = 17;
+				rx[nr++] = (uint8_t)(k - 3);
+				i += k;
+				run -= k;
+			}
+		} else {
+			rs[nr] = (uint8_t)v;
+			rx[nr++] = 0;
+			i++;
+			run--;
+			while (run >= 3) {
+				int k = run > 6 ? 6 : run;
+
+				rs[nr] = 16;
+				rx[nr++] = (uint8_t)(k - 3);
+				i += k;
+				run -= k;
+			}
+		}
+		while (run-- > 0) {
+			rs[nr] = (uint8_t)v;
+			rx[nr++] = 0;
+			i++;
+		}
+	}
+	return nr;
+}
+
 /* The largest code whose base is not above the value.  lbase[28] is 258 and
  * lbase[27] is 227 with five extra bits, so a length of 258 takes code 28
  * and 257 takes 27 with an extra of 30; the two overlap and the longer match
@@ -1781,9 +1925,73 @@ static void deflate_one(const uint8_t *s, size_t n, Buf *o)
 	hcodes(ll, 288, lc);
 	hcodes(dl, 30, dc);
 
+	/* The dynamic block: code lengths from this member's own counts, the
+	 * two length lists trimmed to their last used symbol, run-length
+	 * coded, and that sequence coded again by a third Huffman code. */
+	uint8_t qll[286], qdl[30], cll[19], cl[286 + 30];
+	uint8_t rs[286 + 30], rx[286 + 30];
+	uint16_t qlc[286], qdc[30], clc[19];
+
+	hlens(lfreq, 286, 15, qll);
+	hlens(dfreq, 30, 15, qdl);
+	int hlit = 286, hdist = 30;
+	while (hlit > 257 && !qll[hlit - 1])
+		hlit--;
+	while (hdist > 1 && !qdl[hdist - 1])
+		hdist--;
+	memcpy(cl, qll, (size_t)hlit);
+	memcpy(cl + hlit, qdl, (size_t)hdist);
+	int nr = clrle(cl, hlit + hdist, rs, rx);
+	uint32_t clf[19];
+	memset(clf, 0, sizeof clf);
+	for (int i = 0; i < nr; i++)
+		clf[rs[i]]++;
+	hlens(clf, 19, 7, cll);
+	hcodes(cll, 19, clc);
+	hcodes(qll, 286, qlc);
+	hcodes(qdl, 30, qdc);
+	int hclen = 19;
+	while (hclen > 4 && !cll[clord[hclen - 1]])
+		hclen--;
+
+	/* Which block type, by counting the bits each would take.  The extra
+	 * bits a length or a distance carries are the same under both codes,
+	 * as are the three bits of block header, so neither side includes
+	 * them; what is left is the symbols against their code lengths, plus
+	 * the dynamic block's table.  The final flush to a byte boundary is
+	 * not counted either, so a pair within seven bits of each other can
+	 * go to the longer one, which is a size question and not a
+	 * correctness one. */
+	uint64_t fixbits = 0, dynbits = 5 + 5 + 4 + 3 * (uint64_t)hclen;
+	for (int i = 0; i < nr; i++)
+		dynbits += cll[rs[i]] + clext[rs[i]];
+	for (int i = 0; i < 286; i++) {
+		fixbits += (uint64_t)lfreq[i] * ll[i];
+		dynbits += (uint64_t)lfreq[i] * qll[i];
+	}
+	for (int i = 0; i < 30; i++) {
+		fixbits += (uint64_t)dfreq[i] * dl[i];
+		dynbits += (uint64_t)dfreq[i] * qdl[i];
+	}
+
 	wbits(&w, 1, 1);	/* BFINAL: one block for the whole member */
-	wbits(&w, 1, 2);	/* BTYPE 01: fixed Huffman codes */
-	demit(&w, nt, ll, lc, dl, dc);
+	if (dynbits < fixbits) {
+		wbits(&w, 2, 2);	/* BTYPE 10: dynamic Huffman codes */
+		wbits(&w, (unsigned)hlit - 257, 5);
+		wbits(&w, (unsigned)hdist - 1, 5);
+		wbits(&w, (unsigned)hclen - 4, 4);
+		for (int i = 0; i < hclen; i++)
+			wbits(&w, cll[clord[i]], 3);
+		for (int i = 0; i < nr; i++) {
+			wcode(&w, clc[rs[i]], cll[rs[i]]);
+			if (clext[rs[i]])
+				wbits(&w, rx[i], clext[rs[i]]);
+		}
+		demit(&w, nt, qll, qlc, qdl, qdc);
+	} else {
+		wbits(&w, 1, 2);	/* BTYPE 01: fixed Huffman codes */
+		demit(&w, nt, ll, lc, dl, dc);
+	}
 	wflush(&w);
 }
 

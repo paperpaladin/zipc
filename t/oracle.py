@@ -129,6 +129,29 @@ def cmd_rawsha(path, name):
     out(hashlib.sha256(raw).hexdigest())
 
 
+def cmd_btype(path):
+    """name, BFINAL and BTYPE of each deflated member's first block.
+
+    DEFLATE packs bits LSB-first, so the first byte of a stream carries
+    BFINAL in bit 0 and BTYPE in bits 1 and 2: 1 is fixed Huffman codes and
+    2 is dynamic ones.  Read here rather than asserted by zipc, because an
+    encoder that chose dynamic codes and never wrote the block type, or
+    wrote the type and emitted fixed-code symbols, is exactly what a reader
+    accepting both cannot tell apart.
+    """
+    with zipfile.ZipFile(path) as z:
+        info = z.infolist()
+    with open(path, 'rb') as f:
+        for i in info:
+            if i.compress_type != 8 or not i.compress_size:
+                continue
+            f.seek(i.header_offset)
+            nl, el = struct.unpack('<HH', f.read(30)[26:30])
+            f.seek(i.header_offset + 30 + nl + el)
+            b = f.read(1)[0]
+            out('%s\t%d\t%d' % (i.filename, b & 1, (b >> 1) & 3))
+
+
 def cmd_testzip(path):
     """zipfile's own CRC check over every member.  Prints OK or the member."""
     with zipfile.ZipFile(path) as z:

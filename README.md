@@ -24,15 +24,24 @@ implemented.
 
 ## What does not work
 
-- **Deflating, beyond fixed Huffman codes.** `-c` deflates, with a
-  per-member fallback to stored, but every block uses RFC 1951's fixed code
-  table and the match finder is greedy with no lazy evaluation. That costs
-  output size and nothing else: over 5 MB of word soup zipc writes 560,087
-  bytes where `zip -9` writes 356,279. Over the round-trip tree it is
-  1,817,387 bytes against `zip -9`'s 1,633,000 and `zipc -c0`'s 6,360,532.
-  How much of the gap is the fixed codes and how much is the greedy
-  matching is not measured, and cannot be until the dynamic half exists to
-  tell them apart.
+- **Deflating, beyond greedy matching.** `-c` deflates, with a per-member
+  fallback to stored and a per-member choice between RFC 1951's fixed code
+  table and dynamic Huffman codes built from that member's own symbol
+  counts, whichever of the two costs fewer bits. What is left is the match
+  finder, which is greedy with no lazy evaluation, and one block per member
+  however the file changes partway through. That costs output size and
+  nothing else. Over the 210 KB of word soup the determinism fixture uses,
+  zipc writes 35,125 bytes where `zip -9` writes 33,281 and `zip -1`
+  48,317; with fixed codes only it was 45,149. Over the round-trip tree it
+  is 1,632,889 bytes against `zip -9`'s 1,633,000 and `zipc -c0`'s
+  6,360,532, where with fixed codes only it was 1,817,387.
+
+  Those last two totals are 111 bytes apart and that is not a claim about
+  the encoder. That tree is 5 MB of mixed binary and 300 KB of urandom,
+  both of which neither archiver can do much with, and zipc deflates three
+  of its members where `zip -9` deflates four. The one-member comparison is
+  the one with anything in it: 5.5 per cent above `zip -9`, where the fixed
+  codes cost 35 per cent.
 - **Extracting.** `-x` works now, so this bullet is about what it will not
   do. A member already present in the destination is refused rather than
   overwritten: the leaf is created with `O_CREAT|O_EXCL`, so there is no
@@ -160,8 +169,8 @@ No oracle can grade the encoder's *choices*, only its output's legality, so
 that half rests on the output being a function of the input and on a digest
 written down here. Over a 210 KB fixture of words drawn by a linear
 congruential generator with a fixed seed, the member's compressed bytes are
-`b8cf150a...` and 45,149 of them; with the match-finder chain walked 8 deep
-instead of 128 the same file comes out 60,316 bytes with a different
+`ecf8abc1...` and 35,125 of them; with the match-finder chain walked 8 deep
+instead of 128 the same file comes out 44,009 bytes with a different
 digest, and `unzip`, `zipinfo` and `zipfile` accept both without a word.
 That assertion and the size beside it are the only two in the suite that go
 red for it, measured. The literal therefore has to be edited by hand
@@ -183,9 +192,9 @@ and it indexes the current member's own buffer where it is a candidate the
 fresh chain already holds. Deleting the reset leaves the digest where it
 was, with the small member first and with it last.
 
-`make test`: **613 passed, 0 failed**, and then `make overread` and `make
+`make test`: **619 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
-and UBSan and must also be green: 613 there too, in 85 seconds, with nothing
+and UBSan and must also be green: 619 there too, in 92 seconds, with nothing
 on stderr. That run is the one the DEFLATE sweep made worth repeating, since
 it walks the decoder's error paths rather than only its successful ones.
 
@@ -226,10 +235,10 @@ happened to `tarx`.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **247 of the 611
-assertions pass against it**. Those 247 are not reading zipc:
+place, a shell script that prints nothing and exits 0, and **249 of the 617
+assertions pass against it**. Those 249 are not reading zipc:
 
-- 100 name an oracle, a forge or `zipc.c` in their own description, and are
+- 101 name an oracle, a forge or `zipc.c` in their own description, and are
   facts about those rather than about the binary. `unzip -t` accepting an
   archive `zip` wrote, `zipfile` refusing the commented archive, the forge
   having built the tree it was asked for, how many distinct diagnostics the
@@ -237,10 +246,12 @@ assertions pass against it**. Those 247 are not reading zipc:
   assertions that an oracle gets something wrong. (Counted by that word
   appearing in the assertion's name, which is a mechanical rule and not a
   judgement about each one.)
-- 114 pass because doing nothing is indistinguishable from the right
+- 115 pass because doing nothing is indistinguishable from the right
   answer: `-c` exiting 0 and saying nothing, `-t` exiting 0, `-x` exiting 0 over
   each of the seven archives in section 8, the canary outside the
-  destination going untouched, the DEFLATE sweep's "every run exits 0 or 1".
+  destination going untouched, the DEFLATE sweep's "every run exits 0 or 1",
+  "every deflated member is one final block of type 1 or 2" over two
+  archives that are not there.
   Each is paired with an assertion that does read zipc, and that is the one
   which goes red: the sweep's pair is the count of how many it accepted,
   which is 3 against zipc and 882 against the stand-in.
@@ -843,10 +854,10 @@ passed, 0 failed, which was the whole suite at that commit:
 
 ## Still to come
 
-Dynamic Huffman codes and Zip64 on the write side. The
-deflater landed with fixed codes, which is the slice that unzip has to read
-back; what is left of it is the code-length alphabet and a less greedy
-match finder. Extraction
+Zip64 on the write side. The deflater is finished as far as the codes go:
+fixed and dynamic blocks, one per member, chosen by counting the bits each
+would take. What is left of it is a less greedy match finder and more than
+one block per member. Extraction
 landed: every component of a member name is opened relative to a directory
 fd held on the destination, under `O_NOFOLLOW`, and the leaf is created
 with `O_CREAT|O_EXCL`, so a symlink in the destination is refused by the
