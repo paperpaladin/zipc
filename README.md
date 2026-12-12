@@ -192,9 +192,9 @@ and it indexes the current member's own buffer where it is a candidate the
 fresh chain already holds. Deleting the reset leaves the digest where it
 was, with the small member first and with it last.
 
-`make test`: **623 passed, 0 failed**, and then `make overread` and `make
+`make test`: **624 passed, 0 failed**, and then `make overread` and `make
 ubsan`, which are below. `make test-asan` rebuilds the same suite under ASan
-and UBSan and must also be green: 623 there too, in 92 seconds, with nothing
+and UBSan and must also be green: 624 there too, in 92 seconds, with nothing
 on stderr. That run is the one the DEFLATE sweep made worth repeating, since
 it walks the decoder's error paths rather than only its successful ones.
 
@@ -235,7 +235,7 @@ happened to `tarx`.
 
 That count is the sum of two different claims, so the suite prints the
 second one beside it. The whole file runs again with a stand-in in zipc's
-place, a shell script that prints nothing and exits 0, and **250 of the 621
+place, a shell script that prints nothing and exits 0, and **250 of the 622
 assertions pass against it**. Those 250 are not reading zipc:
 
 - 119 name an oracle, a forge or `zipc.c` in their own description, and are
@@ -716,6 +716,32 @@ about an archive is worse than no answer:
 The whole archive is read into memory. That format puts its index at the end,
 so streaming would be a pretence; `PLAN.md` says so instead of implying
 otherwise.
+
+## Archives nothing here wrote
+
+Every archive the suite reads is one it built, one `t/oracle.py` forged, or
+one `zip` or `zipfile` wrote to order, so the corpus is the shape of what
+somebody thought to ask for. `cc` found a false reject by compiling a
+269,395-line file off this machine instead, which stopped on a `$` inside a
+`#if 0` block because tokenizing runs over the whole file before any
+conditional is evaluated. No fixture anyone writes has that shape.
+
+Section 8f is the same move here: whatever archives the installed packages
+ship, read by `-T`, listed field for field against `zipinfo -v` and
+`zipfile`, and extracted beside `unzip` into two destinations that must
+`diff -r` identical. On this machine that is seven archives holding 1,781
+members, Go's `zoneinfo.zip` and its FIPS module zip, the `pip` and
+`setuptools` wheels, and three gettext jars. Nothing disagreed about any of
+them, which is a negative result and is recorded as one.
+
+The number found is a property of the machine, so none of it touches the
+pass counter: one assertion covers however many there are, the roster is
+printed with each archive's size and member count, and a machine with none
+of them prints a `SKIP` line saying the section checked nothing. `zstdf`
+reported 57,541 of 57,541 over a third of its corpus on a clone because its
+machine files were counted in the headline; this cannot. Point `ZIPC_REAL`
+at a directory to add archives of your own. Watched red by passing zipc's
+own listing through `sed` before the comparison: 7 of 7 disagree.
 
 ## How many of those refusals the suite provokes
 

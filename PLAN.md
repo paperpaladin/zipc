@@ -109,9 +109,11 @@ Of the oracles, both directions of the `unzip`/`zipinfo` and `zipfile`
 differentials are wired up for STORE. The malicious-archive sweep covers
 all eighteen forges, by name and by mode, and the truncation sweep covers
 every byte of a small archive and every structural boundary of a 6 MB one;
-and both have their `-x` leg now.
+and both have their `-x` leg now. Section 8f reads the archives the
+installed packages ship, which is seven holding 1,781 members here and
+nothing this suite wrote; all three readers agree about every one.
 
-Of the 623 assertions, 250 pass against a stand-in that prints nothing and
+Of the 624 assertions, 250 pass against a stand-in that prints nothing and
 exits 0, which is printed beside the total on every run.
 
 72 of the 75 distinct diagnostics zipc.c can print are provoked by the run,

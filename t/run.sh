@@ -2712,6 +2712,74 @@ refute "zip64 write: ... and no archive was written at all" \
 rm -rf "$TMP/z64w"
 
 # --------------------------------------------------------------------- #
+# 8f. archives nothing here wrote, off this machine                     #
+# --------------------------------------------------------------------- #
+# Every archive above is one this file built, one t/oracle.py forged, or
+# one zip or zipfile wrote to order.  So the corpus is the shape of what we
+# thought to ask for.  cc found a false reject by compiling a 269,395-line
+# file off this machine instead: it stopped on a '$' inside a '#if 0'
+# block, because tokenizing runs over the whole file before any conditional
+# is evaluated, and no fixture anyone writes has that shape.  This is the
+# same move for zipc.
+#
+# The archives are whatever the installed packages happen to ship, plus
+# $ZIPC_REAL if it names a directory.  So the number found is a property of
+# the machine, and the lesson zstdf learned the hard way is that coverage
+# arriving with the machine's data disappears without a sound: it reported
+# 57541 of 57541 over a third of its corpus on a clone.  Nothing below
+# touches the pass counter per archive.  The count is printed, and one
+# assertion covers however many there are, so this run and a clone's make
+# the same number of assertions and the roster line says what each saw.
+realzips=$TMP/real.list
+: >"$realzips"
+for p in /usr/share/go-*/lib/time/zoneinfo.zip \
+	 /usr/share/go-*/lib/fips140/*.zip \
+	 /usr/share/python-wheels/*.whl \
+	 /usr/share/java/*.jar \
+	 ${ZIPC_REAL:+"$ZIPC_REAL"/*}; do
+	[ -f "$p" ] && echo "$p" >>"$realzips"
+done
+nreal=$(wc -l <"$realzips")
+realbad=0
+while read -r p; do
+	b=$(basename "$p")
+	# -T against unzip -t, and the directory against zipfile and
+	# zipinfo -v field for field, which is cd_agree's comparison run
+	# without its two assertions so the per-archive count stays off the
+	# pass counter.
+	"$ZIPC" -Tf "$p" >/dev/null 2>&1; zt=$?
+	unzip -tqq "$p" >/dev/null 2>&1; ut=$?
+	zc_info "$p" >"$TMP/r.zc" 2>/dev/null
+	py_info "$p" >"$TMP/r.py" 2>/dev/null
+	zi_info "$p" >"$TMP/r.zi" 2>/dev/null
+	why=
+	[ "$zt" = 0 ] || why="$why -T=$zt"
+	[ "$ut" = "$zt" ] || why="$why unzip=$ut"
+	cmp -s "$TMP/r.zc" "$TMP/r.py" || why="$why zipfile-differs"
+	cmp -s "$TMP/r.zc" "$TMP/r.zi" || why="$why zipinfo-differs"
+	# Extraction as well, both readers into their own destination.
+	rm -rf "$TMP/rx.a" "$TMP/rx.b"
+	mkdir -p "$TMP/rx.a" "$TMP/rx.b"
+	"$ZIPC" -x -C "$TMP/rx.a" -f "$p" >/dev/null 2>&1 || why="$why -x-failed"
+	unzip -qq -o -d "$TMP/rx.b" "$p" >/dev/null 2>&1
+	diff -r "$TMP/rx.a" "$TMP/rx.b" >/dev/null 2>&1 || why="$why tree-differs"
+	chmod -R u+rwX "$TMP/rx.a" "$TMP/rx.b" 2>/dev/null
+	if [ -n "$why" ]; then
+		realbad=$((realbad + 1))
+		echo "     real       $b DISAGREES:$why"
+	else
+		echo "     real       $b $(wc -c <"$p") bytes, $(wc -l <"$TMP/r.zc") members, all three agree"
+	fi
+done <"$realzips"
+rm -rf "$TMP/rx.a" "$TMP/rx.b"
+if [ "$nreal" = 0 ]; then
+	echo "     real       SKIP no third-party archive on this machine and" \
+		"ZIPC_REAL is unset: this section checked nothing"
+fi
+eq "real: every third-party archive on this machine reads the same three ways" \
+	"$nreal $realbad" "$nreal 0"
+
+# --------------------------------------------------------------------- #
 # 9. every diagnostic zipc can print, against the ones it printed       #
 # --------------------------------------------------------------------- #
 # The counts above are of assertions this file made.  Nothing in them says
@@ -2772,7 +2840,7 @@ sed -n '/^shared by/s/^/     /p' "$TMP/diag.out"
 # The count is taken here rather than at the end so that the two assertions
 # about the harness itself, which the self-test run below does not make, do
 # not have to be counted differently in the two runs.
-eq "harness: this run made every assertion in the file" "$((pass+fail))" 617
+eq "harness: this run made every assertion in the file" "$((pass+fail))" 618
 
 # --------------------------------------------------------------------- #
 # The suite, run again against a program that does nothing              #
