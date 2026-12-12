@@ -1581,18 +1581,35 @@ static void wcode(Bw *w, unsigned code, int n)
 	wbits(w, r, n);
 }
 
-/* RFC 1951 3.2.6's fixed literal/length code: 0..143 in 8 bits from 0x30,
- * 144..255 in 9 from 0x190, 256..279 in 7 from 0, 280..287 in 8 from 0xc0. */
-static void wlit(Bw *w, int s)
+/* RFC 1951 3.2.2: canonical codes from a list of code lengths.  The fixed
+ * code of 3.2.6 is exactly what this produces for the fixed lengths, so one
+ * emitter serves both block types: 256..279 at 7 bits take 0..23, then
+ * 0..143 and 280..287 at 8 bits start at 0x30, then 144..255 at 9 bits start
+ * at 0x190, which is the RFC's table value for value. */
+static void hcodes(const uint8_t *len, int n, uint16_t *code)
 {
-	if (s < 144)
-		wcode(w, 0x30u + (unsigned)s, 8);
-	else if (s < 256)
-		wcode(w, 0x190u + (unsigned)s - 144, 9);
-	else if (s < 280)
-		wcode(w, (unsigned)s - 256, 7);
-	else
-		wcode(w, 0xc0u + (unsigned)s - 280, 8);
+	uint16_t bl[16], next[16];
+
+	memset(bl, 0, sizeof bl);
+	for (int i = 0; i < n; i++)
+		bl[len[i]]++;
+	bl[0] = 0;
+	unsigned c = 0;
+	for (int l = 1; l < 16; l++) {
+		c = (c + bl[l - 1]) << 1;
+		next[l] = (uint16_t)c;
+	}
+	for (int i = 0; i < n; i++)
+		code[i] = len[i] ? next[len[i]]++ : 0;
+}
+
+/* The fixed lengths of RFC 1951 3.2.6, in the form hcodes() takes. */
+static void fixlens(uint8_t ll[288], uint8_t dl[30])
+{
+	for (int i = 0; i < 288; i++)
+		ll[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
+	for (int i = 0; i < 30; i++)
+		dl[i] = 5;
 }
 
 /* The largest code whose base is not above the value.  lbase[28] is 258 and
@@ -1615,10 +1632,23 @@ static int dcode(unsigned dist)
 	return c;
 }
 
-/* Appends one raw DEFLATE stream for s[0..n) to o. */
-static void deflate_fixed(const uint8_t *s, size_t n, Buf *o)
+/* One token: a literal, where len is 0 and val the byte, or a match, where
+ * len is 3..258 and val the distance.  The match pass fills these and the
+ * emit pass codes them, because the code lengths of a dynamic block are a
+ * function of the whole member's symbol counts and so cannot be known until
+ * the last token has been found. */
+typedef struct { uint16_t len, val; } Tok;
+
+static Tok *dtok;
+static size_t dtokcap;
+
+/* Greedy matching: at each position the longest match the chain offers, no
+ * lazy evaluation.  Returns how many tokens were written to dtok, and counts
+ * the symbols on the way, since the dynamic code lengths need them. */
+static size_t dmatch(const uint8_t *s, size_t n, uint32_t *lfreq,
+		     uint32_t *dfreq)
 {
-	Bw w = { o, 0, 0 };
+	size_t nt = 0, i = 0;
 
 	/* Reset, so that a member's stream is a function of that member and
 	 * not of what was compressed before it in the same run.  dprev is
@@ -1627,11 +1657,9 @@ static void deflate_fixed(const uint8_t *s, size_t n, Buf *o)
 	 * reached from this one. */
 	for (unsigned k = 0; k < DHSIZE; k++)
 		dhead[k] = -1;
+	memset(lfreq, 0, 286 * sizeof *lfreq);
+	memset(dfreq, 0, 30 * sizeof *dfreq);
 
-	wbits(&w, 1, 1);	/* BFINAL: one block for the whole member */
-	wbits(&w, 1, 2);	/* BTYPE 01: fixed Huffman codes */
-
-	size_t i = 0;
 	while (i < n) {
 		unsigned best = 0;
 		size_t at = 0;
@@ -1671,12 +1699,12 @@ static void deflate_fixed(const uint8_t *s, size_t n, Buf *o)
 
 		if (best >= DMIN) {
 			unsigned d = (unsigned)(i - at);
-			int lc = lcode(best), dc = dcode(d);
 
-			wlit(&w, 257 + lc);
-			wbits(&w, best - lbase[lc], lext[lc]);
-			wcode(&w, (unsigned)dc, 5);
-			wbits(&w, d - dbase[dc], dext[dc]);
+			dtok[nt].len = (uint16_t)best;
+			dtok[nt].val = (uint16_t)d;
+			nt++;
+			lfreq[257 + lcode(best)]++;
+			dfreq[dcode(d)]++;
 			/* The positions inside the match are inserted too, or
 			 * a match starting one byte in is never found and a
 			 * file of one repeated line compresses badly. */
@@ -1689,11 +1717,73 @@ static void deflate_fixed(const uint8_t *s, size_t n, Buf *o)
 			}
 			i += best;
 		} else {
-			wlit(&w, s[i]);
+			dtok[nt].len = 0;
+			dtok[nt].val = s[i];
+			nt++;
+			lfreq[s[i]]++;
 			i++;
 		}
 	}
-	wlit(&w, 256);		/* end of block */
+	lfreq[256]++;		/* end of block */
+	return nt;
+}
+
+/* Codes the tokens with the tables given.  The header is the caller's, since
+ * a fixed block's is three bits and a dynamic block's is the code lengths. */
+static void demit(Bw *w, size_t nt, const uint8_t *ll, const uint16_t *lc,
+		  const uint8_t *dl, const uint16_t *dc)
+{
+	for (size_t k = 0; k < nt; k++) {
+		unsigned v = dtok[k].val;
+
+		if (!dtok[k].len) {
+			wcode(w, lc[v], ll[v]);
+			continue;
+		}
+		int l = lcode(dtok[k].len), d = dcode(v);
+		wcode(w, lc[257 + l], ll[257 + l]);
+		wbits(w, dtok[k].len - lbase[l], lext[l]);
+		wcode(w, dc[d], dl[d]);
+		wbits(w, v - dbase[d], dext[d]);
+	}
+	wcode(w, lc[256], ll[256]);
+}
+
+/* Appends one raw DEFLATE stream for s[0..n) to o. */
+static void deflate_one(const uint8_t *s, size_t n, Buf *o)
+{
+	Bw w = { o, 0, 0 };
+	uint32_t lfreq[286], dfreq[30];
+	uint8_t ll[288], dl[30];
+	uint16_t lc[288], dc[30];
+
+	/* At most one token per input byte, so the worst case is exact and no
+	 * doubling is involved.
+	 * shortcut: that is four bytes per input byte held at once, on top of
+	 * the member itself and its output, which is the ceiling here. A
+	 * member compressing well leaves most of it unused, so the array is
+	 * handed back at its length below for the reason btrim() gives. */
+	if (dtokcap < n) {
+		free(dtok);
+		dtok = xmalloc(n * sizeof *dtok);
+		dtokcap = n;
+	}
+	size_t nt = dmatch(s, n, lfreq, dfreq);
+	if (nt) {
+		Tok *q = realloc(dtok, nt * sizeof *dtok);
+		if (!q)
+			die("out of memory");
+		dtok = q;
+		dtokcap = nt;
+	}
+
+	fixlens(ll, dl);
+	hcodes(ll, 288, lc);
+	hcodes(dl, 30, dc);
+
+	wbits(&w, 1, 1);	/* BFINAL: one block for the whole member */
+	wbits(&w, 1, 2);	/* BTYPE 01: fixed Huffman codes */
+	demit(&w, nt, ll, lc, dl, dc);
 	wflush(&w);
 }
 
@@ -1741,7 +1831,7 @@ static void emit(const char *path, const char *name, int isdir,
 	size_t blen = data.n;
 	if (!isdir && !storing && data.n) {
 		comp.n = 0;
-		deflate_fixed(data.p, data.n, &comp);
+		deflate_one(data.p, data.n, &comp);
 		/* Sized to the stream, like the other buffers in this file:
 		 * bneed() rounds the capacity up to 64 KiB and a read past
 		 * the end of a 13-byte stream would be invisible. */

@@ -1607,7 +1607,7 @@ eq "determinism: ... and it is 45,149 bytes, printed so a move can be read" \
 	45149
 
 # The same member after another one, which is the half about state that
-# outlives a member.  deflate_fixed clears the hash heads for this reason.
+# outlives a member.  dmatch clears the hash heads for this reason.
 (cd "$TMP/det/two" && "$ZIPC" -c -f ../d3.zip a-first.txt mixed.txt)
 eq "determinism: the same member's stream is the same after another member" \
 	"$(python3 "$ORACLE" rawsha "$TMP/det/d3.zip" mixed.txt)" \
